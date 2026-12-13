@@ -1,3 +1,4 @@
+import { bookingAlertLabel } from "../../utils/bookingAlerts";
 import { ChevronRight, Package } from "lucide-react";
 import { Link } from "react-router-dom";
 import { equipmentPhotos } from "./equipmentPhotos";
@@ -9,7 +10,7 @@ import {
   schedule,
   type DeskRental,
 } from "../../utils/rentalDesk";
-import { needsContact } from "../../utils/requestContact";
+import { needsContact, needsRecordReview } from "../../utils/requestContact";
 
 const short = (value: string, year: boolean) =>
   dateLabel(value, {
@@ -98,8 +99,11 @@ export default function RentalRequestQueue({
                 </div>
                 <div className="uc-action">
                   <div>
-                    {nextAction(r, now)}
-                    {needsContact(r) && <small>Check customer contact</small>}
+                    {needsRecordReview(r, now) ? "Review past request" : nextAction(r, now)}
+                    {needsContact(r, now) && <small>Check customer contact</small>}
+                    {needsContact(r, now) && r.booking_alerts && (
+                      <small className="uc-warn">{bookingAlertLabel(r.booking_alerts, now)}</small>
+                    )}
                   </div>
                   <ChevronRight size={16} />
                 </div>

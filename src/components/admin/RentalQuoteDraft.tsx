@@ -1,22 +1,19 @@
+import { savedQuoteLines, type QuoteLine } from "../../utils/quoteLines";
 import { useState } from "react";
 
-import { formatDocumentCurrency, formatDocumentDate, formatDocumentDateTime } from "../../utils/documentPresentation";
+import { formatDocumentCurrency, formatDocumentDateTime } from "../../utils/documentPresentation";
 
 interface RentalQuoteDraftProps {
   customerName: string;
   customerEmail: string | null;
   equipment: string;
-  startDate: string | null;
-  endDate: string | null;
+  items?: QuoteLine[];
   fulfillment: string | null;
   savedAmount: number | null;
   basis: string | null;
   editable: boolean;
   onSave: (amount: number | null) => Promise<boolean>;
 }
-
-const quoteDate = (date: string | null, fallback: string) =>
-  date?.includes("T") ? formatDocumentDateTime(date, fallback) : formatDocumentDate(date, fallback);
 
 const emailPattern = /^[^\s@,;?&#]+@[^\s@,;?&#]+$/;
 const actionClass = "rounded-lg border border-[#7c6238] px-3 py-2 text-sm font-semibold text-[#ffd98a] hover:bg-[#f4b000]/10 disabled:opacity-50";
@@ -25,8 +22,7 @@ const RentalQuoteDraft = ({
   customerName,
   customerEmail,
   equipment,
-  startDate,
-  endDate,
+  items,
   fulfillment,
   savedAmount,
   basis,
@@ -43,7 +39,8 @@ const RentalQuoteDraft = ({
   const validAmount = !amountText || /^(?:\d{1,10}(?:\.\d{0,2})?|\.\d{1,2})$/.test(amountText);
   const amount = amountText ? Number(amountText) : null;
   const locked = !editable || !basis || basis === "published" || basis === "item_review";
-  const canPreview = (basis === "published" || basis === "manual") && savedAmount !== null && savedAmount > 0 && validAmount && amount === savedAmount && !saving;
+  const lines = savedQuoteLines(items, basis, savedAmount);
+  const canPreview = lines && savedAmount !== null && savedAmount > 0 && validAmount && amount === savedAmount && !saving;
 
   const recipient = customerEmail?.trim() ?? "";
   const subject = `Urban Cowboy Rentals quote for ${equipment.replace(/\s+/g, " ").trim()}`;
@@ -52,8 +49,12 @@ const RentalQuoteDraft = ({
     "",
     "Thanks for your rental request. Here’s your quote from Urban Cowboy Rentals.",
     "",
-    `Equipment: ${equipment}`,
-    `Rental dates: ${quoteDate(startDate, "Start to be confirmed")} to ${quoteDate(endDate, "Return to be confirmed")}`,
+    ...(lines ?? []).flatMap((line) => [
+      line.equipment_name + " × " + line.quantity + " — " + formatDocumentCurrency(line.amount),
+      "Start " + formatDocumentDateTime(line.start_date),
+      "Return by " + formatDocumentDateTime(line.end_date),
+      "",
+    ]),
     `Pickup or delivery: ${fulfillment || "To be confirmed"}`,
     `Equipment subtotal before applicable deposits, delivery and taxes: ${formatDocumentCurrency(savedAmount)} USD`,
     "",
@@ -135,6 +136,9 @@ const RentalQuoteDraft = ({
         </button>
       </form>
 
+      {!lines && (basis === "published" || basis === "manual") && (
+        <p role="alert" className="mt-3 text-sm text-amber-200">Quote on hold. Refresh and check the equipment, return times and saved prices before sending.</p>
+      )}
       {canPreview && (
         <>
           <details className="mt-4 rounded-lg border border-[#514337] p-3 text-sm text-[#fff7ed]">

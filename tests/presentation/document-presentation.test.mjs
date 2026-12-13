@@ -327,6 +327,7 @@ test("shared document presentation preserves authoritative labels and determinis
   });
   assert.equal(formatDocumentStatus("partially_paid"), "Partially Paid");
   assert.equal(formatDocumentDate("2028-06-10"), "Jun 10, 2028");
+  assert.equal(formatDocumentDate("2027-05-03T02:00:00Z"), "May 2, 2027");
   assert.equal(formatDocumentDate(null, "Not issued"), "Not issued");
   assert.equal(
     formatDocumentDateTime("2028-06-01T16:15:30.000Z"),

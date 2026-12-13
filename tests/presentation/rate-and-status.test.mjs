@@ -45,7 +45,7 @@ test("only authorized next steps are offered", () => {
 });
 
 import { suggestedDeposit, needsLeaseReview } from "../../src/domain/pricing/leaseReview.ts";
-import { needsContact } from "../../src/utils/requestContact.ts";
+import { needsContact, needsRecordReview } from "../../src/utils/requestContact.ts";
 
 test("October suggestions and review use the actual snapshot and the whole order", () => {
   const terms = [{category:"ucr_document_v1",body:JSON.stringify({sourceSha256:"06344564c4b9e69807e970eb4b7fae8dd2e8c77f059220687602718719f3e2ac"})}];
@@ -64,4 +64,27 @@ test("a quote status alone cannot confirm customer contact", () => {
   assert.equal(needsContact({...request,contact:{method:"spoke"}}),false);
   assert.equal(needsContact({...request,status:"cancelled"}),false);
   assert.equal(needsContact({...request,source:"phone"}),false);
+});
+
+test("the proposed Bobcat exhibit uses frozen duration prices and keeps other holds",()=>{
+  const terms=[{category:"ucr_document_v1",body:JSON.stringify({
+    sourceSha256:"06344564c4b9e69807e970eb4b7fae8dd2e8c77f059220687602718719f3e2ac", rateExhibit:"bobcat-20261213"
+  })}];
+  for(const days of [1,2,5,7,8,14,21,28,29]){
+    const dates=schedule(days*24);
+    const line={...dates,equipmentId:"bobcat-t550-skid-steer",dailyRate:280,billableDays:days,lineTotal:publishedLineTotal(dates)};
+    assert.equal(needsLeaseReview([line],terms),false);
+    assert.equal(needsLeaseReview([{...line,lineTotal:line.lineTotal+1}],terms),true);
+    assert.equal(needsLeaseReview([{...line,equipmentId:"lamar-telescopic-dump-9-ton"}],terms),true);
+  }
+});
+
+test("past requests with no linked items stay separate from live contact checks",()=>{
+  const now=Date.parse("2027-05-03T16:00Z");
+  const old={source:"website",status:"new",return_date:"2027-05-02T16:00Z",rental_request_items:[]};
+  assert.equal(needsRecordReview(old,now),true);
+  assert.equal(needsContact(old,now),false);
+  assert.equal(needsContact({...old,return_date:"2027-05-04T16:00Z"},now),true);
+  assert.equal(needsRecordReview({...old,status:"completed"},now),false);
+  assert.equal(needsRecordReview({...old,rental_request_items:undefined},now),false);
 });

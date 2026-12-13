@@ -101,6 +101,8 @@ def check(browser, dist, multi):
                         checks={k: dict(state="pass" if i<2 else "pending", reason="Synthetic check") for i,k in enumerate(keys)},
                         actions=dict(canConfirmInitial=True,canApprove=False,canReverse=False),
                         approvedBy=None,approvedAt=None,reversedBy=None,reversedAt=None,reversalNote=None,scheduleHash=None)
+        elif path.endswith("/get_rental_desk_readiness"):
+            data = dict(items=False, payment="unconfigured", paymentsReady=False, contactReady=False)
         elif path.endswith("/confirm_request_contact"):
             data = {"method": "spoke", "created_at": "2026-12-11T18:00:00Z"}
         elif req.method == "PATCH" or path.endswith("/has_rental_request_conflict"):
@@ -121,6 +123,17 @@ def check(browser, dist, multi):
                     ("Cedar Creek", "pickup_scheduled", "Central Machinery Plate Compactor", "Pickup", "2027-05-04","2027-05-08",240),
                 ])
             ]
+            if "booking_alerts(" in unquote(req.url):
+                data.append(dict(ROW, id="past-check", full_name="Past booking", rental_start_date="2027-04-09", rental_end_date="2027-04-10", return_date="2027-04-10T16:00Z",
+                                 rental_request_items=[], status="quote_sent"))
+                data[0] = dict(ROW, quote_amount=840,
+                    booking_alerts=dict(event_id="test",state="unknown",http_status=503,attempts=1),
+                    rental_request_items=[
+                        dict(display_order=1,equipment_name="Bobcat E35",quantity=1,
+                             start_date="2027-05-02T16:00Z",end_date="2027-05-04T16:00Z",published_total=560),
+                        dict(display_order=0,equipment_name=ITEM,quantity=1,
+                             start_date="2027-05-02T16:00Z",end_date="2027-05-03T16:00Z",published_total=280),
+                    ])
             if "agreement_items" in unquote(req.url):
                 keys = ["bobcat-t550-skid-steer","bobcat-t550-skid-steer","bobcat-e35r2-compact-excavator","wacker-rd12-roller","scissor-lift","lamar-telescopic-dump-9-ton","plate-compactor"]
                 for row,key in zip(data,keys):
@@ -193,7 +206,7 @@ def check(browser, dist, multi):
         page.clock.set_fixed_time("2027-05-02T17:00:00Z")
         page.goto(WEB + "/admin")
         print("Checking", page.url, flush=True)
-        expect(body).to_contain_text("Quote $1,200.00")
+        expect(body).to_contain_text("Quote $840.00")
         for width in [1440, 1111, 1024, 951, 768, 741, 320, 375]:
             page.set_viewport_size({"width": width, "height": 980})
             assert page.evaluate("document.body.scrollWidth <= innerWidth")
@@ -231,7 +244,9 @@ def check(browser, dist, multi):
         expect(page.get_by_role("button",name="2027-05-09, 0 starts, 0 returns")).to_be_visible()
         page.get_by_role("button",name="Today",exact=True).click()
         page.get_by_label("Sort rentals").select_option("end")
-        expect(page.get_by_role("list",name="Rental requests").get_by_role("listitem").first).to_contain_text("Canyon Ridge")
+        sorted_rows = page.get_by_role("list",name="Rental requests").get_by_role("listitem")
+        expect(sorted_rows.first).to_contain_text("Past booking")
+        expect(sorted_rows.nth(1)).to_contain_text("Canyon Ridge")
         page.get_by_label("Search requests").fill("Westfield")
         expect(page.get_by_role("list",name="Rental requests").get_by_role("listitem")).to_have_count(1)
         page.get_by_role("button",name="Clear filters").click()
@@ -239,6 +254,10 @@ def check(browser, dist, multi):
         page.get_by_label("Request status", exact=True).select_option("contact")
         expect(body).to_contain_text("Morgan Reed")
         expect(body).not_to_contain_text("Riley Brooks")
+        expect(body).not_to_contain_text("Past booking")
+        page.get_by_label("Request status", exact=True).select_option("history_review")
+        expect(body).to_contain_text("Review past request")
+        expect(body).to_contain_text("Past booking")
         page.get_by_label("Request status", exact=True).select_option("price_review")
         expect(body).to_contain_text("Riley Brooks")
         expect(body).not_to_contain_text("Morgan Reed")
@@ -255,6 +274,12 @@ def check(browser, dist, multi):
         expect(status).to_be_focused()
         page.get_by_role("button",name="2. Quote").click()
         expect(page.locator("#rental-quote")).to_be_focused()
+        expect(body).to_contain_text("Equipment tracking is off")
+        expect(body).to_contain_text("Check alert outcome (HTTP 503)")
+        draft = page.get_by_role("link", name="Open email draft").get_attribute("href")
+        message = parse_qs(urlparse(draft).query)["body"][0]
+        assert message.index("T550") < message.index("Return by May 3") < message.index("E35") < message.index("Return by May 4")
+        assert all(amount in message for amount in ["$280.00","$560.00","$840.00","10:00 AM MDT"])
         expect(status.locator("option[value=completed]")).to_have_count(0)
         expect(page.get_by_role("button", name="Save amount")).to_be_disabled()
         expect(body).not_to_contain_text("Mark Paid")

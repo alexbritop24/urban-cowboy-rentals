@@ -1,5 +1,7 @@
 # Urban Cowboy Rentals | Release candidate review
 
+> December 13 update — See [release verification](UCR-Release-Verification.md) for the latest rollout gates and notification changes.
+
 **December 12, 2026 · Apex Fusion Studios · Local only · Hold production**
 
 Base `6daf113` · Implementation through `f655ae2` · Local branch `fix/r1-release-safeguards`

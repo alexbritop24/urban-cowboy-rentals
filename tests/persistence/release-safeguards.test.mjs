@@ -181,6 +181,7 @@ test("guest and verified account intake receive server prices without widening t
   }
   const result=await db.query("select r.customer_user_id, r.quote_amount, i.published_total from rental_requests r join rental_request_items i on i.rental_request_id=r.id");
   assert.equal(result.rows.length,2);
+  assert.equal((await db.query("select event_id from booking_alerts where state='queued'")).rows.length,2);
   assert.equal(result.rows.filter(row=>row.customer_user_id===account).length,1);
   assert.ok(result.rows.every(row=>Number(row.quote_amount)===1200 && Number(row.published_total)===1200));
 });
@@ -234,4 +235,100 @@ test("staff record one contact check, with no delivery or quote side effect", as
   await setRole(db,"authenticated",{sub:randomUUID()});
   assert.equal((await db.query("select method from rental_contact_confirmations")).rows.length,0);
   await resetRole(db);
+});
+
+test("empty rehearsal enables item tracking and paid approval, and the separate exhibit matches a weekly invoice", async t => {
+  const db=await currentDatabase(t,true);
+  const op=await readFile(new URL("../../supabase/operations/rehearse-rental-desk.sql",import.meta.url),"utf8");
+  const ready=async()=> (await callStaffRpc(db,"select get_rental_desk_readiness() as flags")).rows[0].flags;
+  await db.exec("update private.release_feature_flags set enabled=false where feature_key='multi_item_rental_requests'");
+  assert.deepEqual(await ready(), {items:false,payment:"unconfigured",contactReady:true,paymentsReady:true});
+  const original=(await db.query("select body from agreement_clauses where enabled")).rows[0].body;
+  await expectDatabaseError(()=>db.exec(op),"disposable");
+  await db.exec("rollback; set ucr.disposable_rehearsal='synthetic'");
+  await db.exec(op);
+  assert.deepEqual(await ready(), {items:true,payment:"invoice_paid",contactReady:true,paymentsReady:true});
+  assert.equal((await db.query("select body from agreement_clauses where version=1 and category='ucr_document_v1'")).rows[0].body,original);
+  const id=await createRequest(db,"Revised",60,7);
+  const invoice=await issue(db,id);
+  const row=(await db.query("select subtotal,clause_snapshot from invoices i join rental_agreements a on a.id=i.rental_agreement_id where i.id=$1",[invoice])).rows[0];
+  assert.equal(Number(row.subtotal),1200);
+  const doc=JSON.parse(row.clause_snapshot[0].body);
+  assert.equal(doc.approvalDate,undefined);
+  assert.match(doc.blocks[226].text,/1,200.00 per 7 days/);
+  assert.equal(doc.blocks[227].rows.some(r=>r[0].includes("Bobcat")),false);
+  await expectDatabaseError(()=>db.exec(op),"disposable");
+  await db.exec("rollback");
+  await db.exec("update private.rental_equipment_catalog set rate_options=jsonb_set(rate_options,'{1,price}','1350') where equipment_id='bobcat-t550-skid-steer'");
+  const changedId=await createRequest(db,"Changed",90,7);
+  await expectDatabaseError(()=>issue(db,changedId),"revised lease");
+});
+
+test("only a trusted runner can claim, reconcile and retry one alert per website booking", async t=>{
+  const db=await currentDatabase(t);
+  const id=await createRequest(db,"Alert");
+  const alert=async()=> (await callStaffRpc(db,"select state,attempts,http_status,event_id from booking_alerts where rental_request_id=$1",[id])).rows[0];
+  const initial=await alert();
+  assert.equal(initial.state,"queued");
+  const claim=async()=> (await db.query("select claim_booking_alert() as job")).rows[0].job;
+  for(const role of ["anon","authenticated"]) {
+    await setRole(db,role,{sub:randomUUID()});
+    await expectDatabaseError(claim,"permission denied");
+    await expectDatabaseError(()=>db.query("select get_rental_desk_readiness()"),role==="anon"?"permission denied":"Staff");
+    if(role==="authenticated")assert.equal((await db.query("select state from booking_alerts")).rows.length,0);
+    await expectDatabaseError(()=>db.query("update booking_alerts set state='accepted'"),"permission denied");
+    await resetRole(db);
+  }
+  await expectDatabaseError(()=>callStaffRpc(db,"select claim_booking_alert()"),"permission denied");
+  await setRole(db,"service_role");
+  const job=await claim();
+  assert.equal(job.payload.rentalRequestId,id);
+  assert.equal(job.payload.eventId,initial.event_id);
+  assert.equal(job.payload.items.length,1);
+  assert.equal(await claim(),null);
+  const finish=(attempt,code)=>db.query("select finish_booking_alert($1,$2,$3)",[initial.event_id,attempt,code]);
+  await finish(job.attempt,503);
+  assert.equal(await claim(),null);
+  await resetRole(db);
+  assert.deepEqual(await alert(),{...initial,state:"unknown",attempts:1,http_status:503});
+  await setRole(db,"service_role");
+  const retry=confirmed=>db.query("select requeue_booking_alert($1,$2,$3)",[initial.event_id,job.attempt,confirmed]);
+  await expectDatabaseError(()=>retry(false),"Verify");
+  await retry(true);
+  const next=await claim();
+  assert.equal(next.payload.eventId,initial.event_id);
+  assert.notEqual(next.attempt,job.attempt);
+  await expectDatabaseError(()=>finish(job.attempt,200),"matching open attempt");
+  await finish(next.attempt,202);
+  await expectDatabaseError(()=>retry(true),"eligible");
+  assert.equal(await claim(),null);
+  await resetRole(db);
+  assert.deepEqual(await alert(),{...initial,state:"accepted",attempts:2,http_status:202});
+  const other=await createRequest(db,"Contacted",70);
+  await callStaffRpc(db,"select confirm_request_contact($1,'spoke')",[other]);
+  assert.equal((await claim()).suppressed,true);
+  await createRequest(db,"Old",80);
+  await db.exec("update booking_alerts set created_at=now()-interval '2 hours' where state='queued'");
+  assert.equal((await claim()).suppressed,true);
+  await createRequest(db,"Classified",90);
+  await db.exec("update rental_requests set is_test_data=true");
+  assert.equal((await claim()).suppressed,true);
+  assert.equal(await claim(),null);
+});
+
+test("evening bookings retain Utah dates on a UTC database through item edits, lease and invoice", async t=>{
+  const db=await currentDatabase(t);
+  await db.exec("set time zone 'UTC'");
+  const id=await createRequest(db,"Evening",60,1);
+  const evening=days=>new Date(Date.parse(isoDaysFromNow(days))+10*3600000).toISOString();
+  const line={equipment_id:"bobcat-t550-skid-steer",quantity:1,start_date:evening(60),end_date:evening(61)};
+  await callStaffRpc(db,"select replace_rental_request_items($1,$2::jsonb,'{}'::jsonb)",[id,JSON.stringify([line])]);
+  const invoice=await issue(db,id);
+  const dates=(await db.query(`select r.rental_start_date::text as pickup, a.rental_start_date::text as commencement,
+    a.rental_end_date::text as expiration,(i.rental_start_date at time zone 'America/Denver')::date::text as billed
+    from invoices i join rental_agreements a on a.id=i.rental_agreement_id
+    join rental_requests r on r.id=a.rental_request_id where i.id=$1`,[invoice])).rows[0];
+  const day=isoDaysFromNow(60).slice(0,10);
+  assert.deepEqual(dates,{pickup:day,commencement:day,expiration:isoDaysFromNow(61).slice(0,10),billed:day});
+  assert.equal((await db.query("show timezone")).rows[0].TimeZone,"UTC");
 });

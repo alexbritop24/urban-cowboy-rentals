@@ -1,4 +1,7 @@
+import type { BookingAlert } from "./bookingAlerts";
 export interface DeskRental {
+  rental_request_items?: readonly unknown[];
+  booking_alerts?: BookingAlert | null;
   id: string;
   full_name: string;
   business_name?: string | null;

@@ -117,7 +117,7 @@ export default function AgreementPage() {
 
   const leaseHold = agreement && !agreement.acceptance_acknowledged &&
     needsLeaseReview(agreement.items, agreement.clause_snapshot);
-  const holdMessage = "Pause before signing. The October lease lists different rates or deposit information for this equipment. Check Exhibit C and obtain an approved, consistent lease before proceeding.";
+  const holdMessage = "Pause before signing. This lease lists different rates or deposit information for this equipment. Check Exhibit C and obtain an approved, consistent lease before proceeding.";
 
   const handleRecordAcceptance = async () => {
     if (!agreement || leaseHold) return;

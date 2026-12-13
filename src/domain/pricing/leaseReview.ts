@@ -1,7 +1,8 @@
+import { publishedLineTotal } from "./publishedRates.ts";
 import type { AgreementItem } from "../models/agreementItem";
 
 const octoberSource = "06344564c4b9e69807e970eb4b7fae8dd2e8c77f059220687602718719f3e2ac";
-type Line = Pick<AgreementItem, "equipmentId" | "quantity" | "dailyRate" | "lineTotal" | "billableDays">;
+type Line = Pick<AgreementItem, "equipmentId" | "quantity" | "dailyRate" | "lineTotal" | "billableDays" | "startDate" | "endDate">;
 type Clause = { category: string; body: string };
 
 function hasOctoberExhibit(clauses: Clause[]) {
@@ -14,6 +15,7 @@ function hasOctoberExhibit(clauses: Clause[]) {
 
 export function needsLeaseReview(items: Line[], clauses: Clause[]) {
   if (!hasOctoberExhibit(clauses)) return false;
+  const revised = clauses.length === 1 && JSON.parse(clauses[0].body)?.rateExhibit === "bobcat-20261213";
   return items.some(item => {
     switch (item.equipmentId) {
       case "lamar-telescopic-dump-9-ton":
@@ -21,7 +23,12 @@ export function needsLeaseReview(items: Line[], clauses: Clause[]) {
         return true;
       case "bobcat-t550-skid-steer":
       case "bobcat-e35r2-compact-excavator":
-        return item.dailyRate !== 280 || item.lineTotal !== 280 * item.quantity * item.billableDays;
+        return item.dailyRate !== 280 || item.lineTotal !== (revised ? publishedLineTotal({
+          ...item, rates: [
+            { label: "1 Day", price: 280 }, { label: "1 Week", price: 1200 },
+            { label: "2 Weeks", price: 2000 }, { label: "4 Weeks", price: 2800 },
+          ],
+        }) : 280 * item.quantity * item.billableDays);
       default: return false;
     }
   });

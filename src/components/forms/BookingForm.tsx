@@ -147,25 +147,6 @@ export const RentalRequestForm = ({ onCreated }: { onCreated?: (id: string) => P
     }));
   };
 
-  const notifyN8n = (bookingRequest: BookingRequest) => {
-    const webhookUrl = import.meta.env.VITE_N8N_RENTAL_REQUEST_WEBHOOK;
-
-    if (!webhookUrl) {
-      console.warn("N8N webhook URL missing.");
-      return;
-    }
-
-    fetch(webhookUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(bookingRequest),
-    }).catch((error) => {
-      console.error("N8N WEBHOOK ERROR:", error);
-    });
-  };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
@@ -277,7 +258,7 @@ export const RentalRequestForm = ({ onCreated }: { onCreated?: (id: string) => P
         return;
       }
 
-      notifyN8n(bookingRequest);
+      // The insert also queues the booking alert in the database.
 
       setIsSubmitted(true);
     } catch (error) {

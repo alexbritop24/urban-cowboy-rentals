@@ -1,8 +1,11 @@
+import DeskReadiness from "../components/admin/DeskReadiness";
+import { bookingAlertLabel, type BookingAlert } from "../utils/bookingAlerts";
+import type { QuoteLine } from "../utils/quoteLines";
 import { Search, SlidersHorizontal, RefreshCw } from "lucide-react";
 import { OperatorTools, RentalGuide } from "../components/admin/OperatorTools";
 import type { RentalApprovalChecklist as Checklist } from "../domain/models/rentalApproval";
 import RequestContact from "../components/admin/RequestContact";
-import { needsContact, type Contact } from "../utils/requestContact";
+import { needsContact, needsRecordReview, type Contact } from "../utils/requestContact";
 import PaymentLinkEditor from "../components/admin/PaymentLinkEditor";
 import { nextRentalStates } from "../domain/services/rentalTransitions";
 import EquipmentPricing from "../components/admin/EquipmentPricing";
@@ -34,6 +37,8 @@ import {
 } from "../services/adminRequestLoader";
 
 interface RentalRequest {
+  booking_alerts?: BookingAlert | null;
+  rental_request_items?: QuoteLine[];
   is_test_data?: boolean;
   customer_id?: string | null;
   customer_user_id?: string | null;
@@ -150,6 +155,11 @@ const AdminDashboardPage = () => {
   const [agreementBusyId, setAgreementBusyId] = useState<string | null>(null);
 
   const lifecycle = useRef({ isMounted: true });
+  const pendingAlertIds = useRef<string[]>([]);
+  useEffect(() => {
+    pendingAlertIds.current = requests.filter(row => row.booking_alerts &&
+      !["accepted","suppressed"].includes(row.booking_alerts.state) && needsContact(row)).map(row => row.id);
+  }, [requests]);
   const requestLoaderRef = useRef<AdminRequestLoader | null>(null);
 
   useEffect(() => {
@@ -196,14 +206,14 @@ const AdminDashboardPage = () => {
       async () => {
         const { data, error, count } = await supabase
           .from("rental_requests")
-          .select("*,contact:rental_contact_confirmations(method,created_at)", {count:"exact"})
+          .select("*,contact:rental_contact_confirmations(method,created_at),booking_alerts(event_id,state,updated_at,http_status,attempts),rental_request_items(display_order,equipment_name,quantity,start_date,end_date,published_total)", {count:"exact"})
           .order("created_at", { ascending: false });
 
         if (error) {
           // A missing relationship during a rollout must never hide the queue.
           const fallback = await supabase.from("rental_requests").select("*").order("created_at", { ascending: false });
           if (fallback.error) throw fallback.error;
-          setListWarning("Contact history unavailable. Check Sent mail before following up. Totals cover loaded records only.");
+          setListWarning("Item and alert history unavailable. Check Sent mail before following up. Totals cover loaded records only.");
           return fallback.data || [];
         }
         setListWarning(count !== null && count > (data?.length ?? 0) ? "Some records were omitted. Schedule and counts cover only loaded rentals." : "");
@@ -275,6 +285,32 @@ const AdminDashboardPage = () => {
 
   let activeChannel: ReturnType<typeof supabase.channel> | null = null;
   const pendingNoteSaveTimers = noteSaveTimers.current;
+  // An alert can change independently of the request. Poll only outstanding
+  // alerts, without replacing the operator's unsaved fields.
+  let polling = false;
+  const refreshAlerts = async () => {
+    if (polling || !activeChannel || document.hidden) return;
+    const ids = pendingAlertIds.current;
+    if (!ids.length) return;
+    polling = true;
+    try {
+      for (let i = 0; i < ids.length && isActive; i += 50) {
+        const {data, error} = await supabase.from("booking_alerts")
+          .select("rental_request_id,event_id,state,updated_at,http_status,attempts")
+          .in("rental_request_id", ids.slice(i, i + 50));
+        if (!isActive || error || !data?.length) return;
+        const latest = new Map(data.map(row => [row.rental_request_id, row]));
+        setRequests(rows => rows.map(row => {
+          const alert = latest.get(row.id);
+          return alert && row.booking_alerts && Date.parse(alert.updated_at) > Date.parse(row.booking_alerts.updated_at)
+            ? {...row, booking_alerts: alert} : row;
+        }));
+      }
+    } finally {
+      polling = false;
+    }
+  };
+  const alertTimer = window.setInterval(() => void refreshAlerts(), 30000);
 
   initializeAdmin().then((channel) => {
     if (channel && isActive) {
@@ -286,6 +322,7 @@ const AdminDashboardPage = () => {
 
   return () => {
     isActive = false;
+    window.clearInterval(alertTimer);
     mountedLifecycle.isMounted = false;
     if (activeChannel) {
       supabase.removeChannel(activeChannel);
@@ -331,7 +368,8 @@ const AdminDashboardPage = () => {
         (statusFilter.startsWith("day:") && ((period.booked && period.start===statusFilter.slice(4)) ||
           ((period.booked || period.out) && period.end===statusFilter.slice(4)))) ||
         statusFilter === "all" || (request.status || "new") === statusFilter ||
-        (statusFilter === "contact" && needsContact(request)) ||
+        (statusFilter === "history_review" && needsRecordReview(request, now)) ||
+        (statusFilter === "contact" && needsContact(request, now)) ||
         (statusFilter === "price_review" && request.status === "new" &&
           (!request.quote_amount || !["manual", "published"].includes(request.pricing_basis ?? "")));
 
@@ -602,6 +640,7 @@ const hasDateConflict = (
           <div className="mx-auto max-w-[1440px]">
             <div ref={workspaceHeading} tabIndex={-1} className="outline-none">
               {requestedId && <h1 className="text-2xl font-bold">{isCreating?"New rental request":"Rental details"}</h1>}
+              <DeskReadiness />
               {listWarning && <p role="alert" className="mb-4 rounded-md bg-amber-950 p-3 text-amber-100">{listWarning}</p>}
               {!requestedId && !view && requestLoadState==="ready" &&
                 <DeskOverview requests={operationalRequests} now={now} filter={statusFilter} choose={choose}
@@ -666,7 +705,8 @@ const hasDateConflict = (
                       <option value="returns">Due today</option>
                       <option value="out">On rent</option>
                       <option value="late">Overdue</option>
-                      <option value="contact">Check customer contact ({operationalRequests.filter(needsContact).length})</option>
+                      <option value="contact">Check customer contact ({operationalRequests.filter(row => needsContact(row, now)).length})</option>
+                      <option value="history_review">Past requests to review ({operationalRequests.filter(row => needsRecordReview(row, now)).length})</option>
                       <option value="price_review">Needs price review</option>
                       {statusOptions.map((status) => <option key={status} value={status}>{formatLabel(status)}</option>)}
                     </select>
@@ -867,7 +907,21 @@ const hasDateConflict = (
                         </div>
                       )}
 
-                      {(request.contact || needsContact(request)) && <RequestContact
+                      {needsRecordReview(request, now) ? (
+                        <p role="alert" className="mt-5 rounded-xl border border-amber-400/40 p-4 text-amber-100">
+                          The return date has passed and the equipment list is missing. Check existing agreements and invoices before changing this record. Do not send a new quote.
+                        </p>
+                      ) : request.source === "website" && (
+                        <section className="mt-5 rounded-xl border border-amber-400/30 p-4 text-sm text-amber-100">
+                          <strong>Booking alert · {bookingAlertLabel(request.booking_alerts, now)}</strong>
+                          <p className="mt-1">Check Sent mail before contacting the customer. If the result is unclear, call instead of sending another email.</p>
+                          {request.booking_alerts && <details className="mt-2">
+                            <summary className="cursor-pointer">Support details</summary>
+                            <p className="break-all">Event {request.booking_alerts.event_id} · Attempts {request.booking_alerts.attempts}</p>
+                          </details>}
+                        </section>
+                      )}
+                      {(request.contact || needsContact(request, now)) && <RequestContact
                         key={"contact-" + request.id} id={request.id} contact={request.contact}
                         onConfirmed={contact => setRequests(items => items.map(item =>
                           item.id === request.id ? { ...item, contact } : item))}
@@ -877,8 +931,7 @@ const hasDateConflict = (
                         customerName={request.full_name}
                         customerEmail={request.email}
                         equipment={request.equipment_requested}
-                        startDate={request.pickup_date ?? request.rental_start_date}
-                        endDate={request.return_date ?? request.rental_end_date}
+                        items={request.rental_request_items}
                         fulfillment={request.fulfillment_type}
                         key={request.id}
                         savedAmount={request.quote_amount ?? null}
