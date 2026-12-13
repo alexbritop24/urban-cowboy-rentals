@@ -15,6 +15,11 @@ import {
   Truck,
   Users,
   Warehouse,
+  FileSignature,
+  ReceiptText,
+  Settings,
+  ChartColumn,
+  ClipboardList,
   MapPin,
   Menu,
   X,
@@ -32,11 +37,16 @@ import {
 import "./rentalDesk.css";
 
 const links = [
-  ["rentals", "Rentals", LayoutDashboard],
+  ["dashboard", "Dashboard", LayoutDashboard],
+  ["rentals", "Rentals", ClipboardList],
   ["fleet", "Fleet calendar", CalendarRange],
-  ["balances", "Balances", Wallet],
   ["customers", "Customers", Users],
-  ["pricing", "Equipment & pricing", Warehouse],
+  ["equipment", "Equipment", Warehouse],
+  ["agreements", "Rental agreements", FileSignature],
+  ["invoices", "Invoices", ReceiptText],
+  ["balances", "Payments & balances", Wallet],
+  ["reports", "Reports", ChartColumn],
+  ["settings", "Settings", Settings],
 ] as const;
 
 export function DeskNavigation({
@@ -85,8 +95,8 @@ export function DeskNavigation({
             <Link
               key={key}
               onClick={() => setOpen(false)}
-              aria-current={(view || "rentals") === key ? "page" : undefined}
-              to={key === "rentals" ? "/admin" : "/admin?view=" + key}
+              aria-current={(view || "dashboard") === key ? "page" : undefined}
+              to={key === "dashboard" ? "/admin" : "/admin?view=" + key}
             >
               <Icon size={19} strokeWidth={1.8} />
               {name}

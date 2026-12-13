@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 
 import InvoiceDetails from "../components/invoice/InvoiceDetails";
 import InvoiceFinancialSummary from "../components/invoice/InvoiceFinancialSummary";
@@ -133,6 +133,7 @@ export default function InvoicePage() {
           >
             ← Back
           </button>
+          <Link className="document-no-print ml-4 inline-block py-3 text-amber-300 underline" to="/admin?view=invoices">All invoices</Link>
 
           <article className="document-page border border-[#d8d0c6] bg-[#fffdf8] p-5 text-[#211d18] shadow-2xl shadow-black/30 sm:p-10">
             <div className="space-y-8">

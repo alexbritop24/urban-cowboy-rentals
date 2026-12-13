@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
-from urllib.parse import urlparse, unquote
+from urllib.parse import urlparse, unquote, parse_qs
 
 from playwright.sync_api import sync_playwright, expect
 
@@ -34,6 +34,32 @@ def check(browser, dist, multi):
                                   timezone_id="America/New_York", service_workers="block")
     calls, errors = [], []
 
+    documents = [
+        ("Canyon Ridge", "2025 Bobcat E35 Compact Excavator", 1120, 400, "partially_paid"),
+        ("Summit Works", "2025 Lamar Telescopic Dump 9 Ton Trailer", 525, 0, "issued"),
+        ("Cedar Creek", "Central Machinery Plate Compactor", 240, 100, "partially_paid"),
+        ("Alta Gardens", "Electric Scissor Lift", 280, 280, "paid"),
+        ("Westfield Paving", "Wacker Neuson RD12 Roller", 540, 0, "draft"),
+        ("Meadow Lane", "Utility Trailer", 125, 0, "void"),
+    ]
+    leases, invoices = [], []
+    for i,(name,equipment,total,paid,status) in enumerate(documents):
+        base = dict(customer_name=name, equipment_requested=equipment, created_at="2027-05-01T16:00Z",
+                    total_amount=total, rental_request_id="qa-"+str(i), rental_requests={"is_test_data":False})
+        leases.append(dict(base,id="a"+str(i),agreement_number="UCR-2027-00020"+str(i),status="ready",
+                           locked_at="2027-05-01T17:00Z",acceptance_acknowledged=True,
+                           current_snapshot_hash="sample",terms_version="test",clause_snapshot_created_at="2027-05-01T16:00Z",
+                           snapshot_schema_version=1,credit_card_authorization_terms="Test only",
+                           clause_snapshot=[dict(id="demo",category="general",title="Sample",body="Synthetic test only")]))
+        invoices.append(dict(base, id="i"+str(i),invoice_number="INV-2027-00010"+str(i),
+                             rental_agreement_id="a"+str(i),invoice_type="original_rental",currency="USD",
+                             status=status,subtotal=total,balance_due=total-paid,amount_paid=paid,
+                             issued_at=None if status=="draft" else "2027-05-01T17:00Z"))
+    leases += [dict(leases[0],id="a6",agreement_number="UCR-2027-000206",customer_name="Valley Stone"),
+               dict(leases[0],id="a7",agreement_number="UCR-2027-000207",customer_name="Lakeside",status="draft",locked_at=None,acceptance_acknowledged=False,current_snapshot_hash=None),
+               dict(leases[0],id="a8",customer_name="Hidden QA",rental_requests={"is_test_data":True})]
+    fail_history=False
+    history_pages=[]
     def intercept(route):
         req = route.request
         path = urlparse(req.url).path
@@ -53,10 +79,20 @@ def check(browser, dist, multi):
             route.fulfill(status=204, headers=cors)
             return
         calls.append((req.method, path))
-        data, code = [], 200
-        if path.endswith("/get_rental_rates"):
+        data, code, total_rows, offset = [], 200, None, 0
+        if path.endswith("/create_rental_agreement_for_request"):
+            assert req.post_data_json=={"target_rental_request_id":"other"}
+            leases.append(dict(leases[0],id="fresh",rental_request_id="other",customer_name="Park Valley",status="draft",locked_at=None,acceptance_acknowledged=False,agreement_number="UCR-2027-000210"))
+            data="fresh"
+        elif path.endswith("/create_invoice_for_agreement"):
+            assert req.post_data_json=={"target_rental_agreement_id":"a6"}
+            invoices.append(dict(invoices[4],id="newdraft",rental_agreement_id="a6",rental_request_id=leases[6]["rental_request_id"],customer_name="Valley Stone",invoice_number="INV-2027-000110"))
+            data="newdraft"
+        elif path.endswith("/get_rental_rates"):
             data = [dict(equipment_id="bobcat-t550-skid-steer", equipment_name=ITEM,
-                         daily_rate=280, rates=[dict(label="1 Day", price=280), dict(label="1 Week", price=1200)])]
+                         daily_rate=280, rates=[dict(label="1 Day", price=280), dict(label="1 Week", price=1200)]),
+                    dict(equipment_id="scissor-lift",equipment_name="Electric Scissor Lift",daily_rate=140,
+                         rates=[dict(label="1 Day",price=140)])]
         elif path.endswith("/get_rental_approval_checklist"):
             keys = ("item_data_complete initial_availability driver_license driver_license_verification "
                     "insurance insurance_verification card_authorization acceptance agreement_final "
@@ -92,13 +128,31 @@ def check(browser, dist, multi):
                     row["rental_request_items"]=[dict(equipment_id=key,equipment_name=row["equipment_requested"],
                         start_date=row.get("pickup_date","2027-05-02T14:00Z"),end_date=row.get("return_date","2027-05-09T14:00Z"),
                         quantity=1,serial_number=("QA-123456" if "t550" in key else "QA-654321") if "bobcat" in key else None)]
+            if "rental_agreements(id)" in unquote(req.url):
+                data = [dict(ROW,rental_agreements=[]),dict(ROW,id="other",full_name="Park Valley",rental_agreements=[],availability_status="available",insurance_verification_status="verified")]
+        elif path.endswith("/rental_agreements") or (path.endswith("/invoices") and "due_at" not in unquote(req.url)):
+            rows=leases if path.endswith("/rental_agreements") else invoices
+            params=parse_qs(urlparse(req.url).query)
+            if "id" in params:
+                data=next((r for r in rows if r["id"]==params["id"][0][3:]),None)
+            elif "rental_request_id" in params:
+                data=[]
+            elif fail_history:
+                data,code={"message":"Synthetic read failure"},500
+            else:
+                # Simulate a server returning fewer rows than the requested page.
+                offset=int(params.get("offset",["0"])[0])
+                history_pages.append((path,offset))
+                total_rows=len(rows)
+                data=rows[offset:offset+4]
         elif path.endswith("/invoices"):
             data = [dict(id="qa"+str(i),invoice_number="INV-2027-00010"+str(i),customer_name=name,
                          balance_due=amount,amount_paid=paid,rental_requests={"is_test_data":False},status="partially_paid" if paid else "issued",
                          currency="USD",due_at=date+"T16:00Z") for i,(name,date,amount,paid) in enumerate([
                          ("Canyon Ridge","2027-04-28",720,400),("Summit Works","2027-05-03",525,0),("Cedar Creek","2027-05-05",140,100)])]
         if isinstance(data,list):
-            cors["content-range"]="0-"+str(len(data)-1)+"/"+str(len(data)) if data else "*/0"
+            size=total_rows if total_rows is not None else len(data)
+            cors["content-range"]=f"{offset}-{offset+len(data)-1}/{size}" if data else f"*/{size}"
             cors["access-control-expose-headers"]="content-range"
         route.fulfill(json=data, status=code, headers=cors)
 
@@ -144,9 +198,13 @@ def check(browser, dist, multi):
             page.set_viewport_size({"width": width, "height": 980})
             assert page.evaluate("document.body.scrollWidth <= innerWidth")
             assert page.locator(".uc-work").evaluate("(e)=>e.scrollWidth<=e.clientWidth")
-            if 950 < width <= 1110:
-                assert page.locator(".uc-brand").bounding_box()["x"] + page.locator(".uc-brand").bounding_box()["width"] + 12 <= page.locator(".uc-rail nav").bounding_box()["x"]
+            if width <= 1110:
+                expect(page.locator("#desk-toggle")).to_be_visible()
+                expect(page.locator(".uc-rail nav")).not_to_be_visible()
+            else:
+                expect(page.locator(".uc-rail nav")).to_be_visible()
             if os.getenv("DESK_PREVIEW") and width in [1440,375,768,320,951]:
+                page.mouse.move(1,1)
                 page.evaluate("document.fonts.ready")
                 page.locator(".uc-equipment img").first.evaluate("(img)=>img.decode()")
                 page.screenshot(full_page=False,path=os.environ["DESK_PREVIEW"] + "/desk-"+str(width)+".png",animations="disabled")
@@ -207,13 +265,112 @@ def check(browser, dist, multi):
         expect(body).to_contain_text("Change not confirmed")
         expect(status).to_have_value("new")
         assert ("POST", "/rest/v1/automation_logs") not in calls
+        page.goto(WEB+"/admin?view=rentals")
+        expect(page.get_by_role("heading",name="Rentals",exact=True)).to_be_visible()
+        expect(page.get_by_role("list",name="Rental requests")).to_be_visible()
+        page.get_by_role("button",name="Menu",exact=True).click()
+        expect(page.get_by_role("link",name="Settings",exact=True)).to_be_visible()
+        if os.getenv("DESK_PREVIEW"):
+            page.screenshot(path=os.environ["DESK_PREVIEW"]+"/menu-375.png",animations="disabled")
+        page.get_by_role("link",name="Equipment",exact=True).click()
+        expect(body).to_contain_text("$280.00")
+        expect(page.get_by_text("Publish prices")).to_have_count(0)
+        page.get_by_role("link",name="Edit prices").click()
+        expect(page.get_by_role("heading",name="Settings")).to_be_visible()
+        expect(page.get_by_role("heading",name="Price editor")).to_be_visible()
         page.goto(WEB + "/admin?view=pricing")
-        page.get_by_text("Preview prices before publishing").click()
+        page.locator("form:visible").get_by_text("Preview prices before publishing").click()
         expect(body).to_contain_text("$560.00")
-        page.get_by_label("1 Day (USD)").fill("300")
+        def check_layout(view):
+            for width in [1440,1111,951,768,660,390,320,375]:
+                page.set_viewport_size({"width":width,"height":960})
+                page.mouse.move(1,1)
+                page.evaluate("document.fonts.ready")
+                assert page.evaluate("document.body.scrollWidth <= innerWidth"),(view,width)
+                assert page.locator(".uc-work").evaluate("(e)=>e.scrollWidth<=e.clientWidth"),(view,width)
+                if os.getenv("DESK_PREVIEW") and width in [1440,375,320,951]:
+                    page.screenshot(path=os.environ["DESK_PREVIEW"]+"/"+view+"-"+str(width)+".png",animations="disabled")
+        check_layout("settings")
+        page.locator("form:visible").get_by_label("1 Day (USD)").fill("300")
         expect(body).to_contain_text("$600.00")
+        page.get_by_role("combobox",name="Equipment").select_option("scissor-lift")
+        expect(page.locator("form:visible").get_by_label("1 Day (USD)")).to_have_value("140")
+        page.get_by_role("combobox",name="Equipment").select_option("bobcat-t550-skid-steer")
+        expect(page.locator("form:visible").get_by_label("1 Day (USD)")).to_have_value("300")
         assert ("POST", "/rest/v1/rpc/save_rental_rates") not in calls
         assert page.evaluate("document.body.scrollWidth <= innerWidth")
+        start=len(calls)
+        for view,number in [("agreements","UCR-2027-000200"),("invoices","INV-2027-000100")]:
+            print("Checking",view,flush=True)
+            page.get_by_role("button",name="Menu",exact=True).click()
+            page.get_by_role("link",name="Rental agreements" if view=="agreements" else "Invoices",exact=True).click()
+            expect(body).to_contain_text(number)
+            expect(body).not_to_contain_text("Hidden QA")
+            expect(page.get_by_role("list",name="Document history").get_by_role("listitem")).to_have_count(8 if view=="agreements" else 6)
+            assert ("/rest/v1/"+("rental_agreements" if view=="agreements" else "invoices"),4) in history_pages
+            check_layout(view)
+            page.get_by_label("Search documents").fill("canyon")
+            expect(page.get_by_role("list",name="Document history").get_by_role("listitem")).to_have_count(1)
+            page.get_by_label("Document status").select_option("draft")
+            expect(body).to_contain_text("No matches")
+            page.get_by_label("Document status").select_option("")
+            with page.expect_download(timeout=20000) as download:
+                page.get_by_role("button",name="Download PDF "+number).click()
+            assert download.value.suggested_filename==number+".pdf"
+            assert download.value.path().read_bytes().startswith(b"%PDF-")
+            if os.getenv("CHECK_PDF_TEXT"):
+                text=subprocess.check_output(["pdftotext",str(download.value.path()),"-"],text=True)
+                assert number in text and "Canyon Ridge" in text
+            page.evaluate("""window.open=()=>({closed:false,document:{body:{}},addEventListener(){},removeEventListener(){},location:{replace(url){window.preparedUrl=url}}})""")
+            page.get_by_role("button",name="Print "+number).click()
+            page.wait_for_function("window.preparedUrl?.startsWith('blob:')")
+            assert page.evaluate("async()=> (await (await fetch(window.preparedUrl)).blob()).type")=="application/pdf"
+            page.evaluate("window.preparedUrl=null;window.open=()=>null")
+            page.get_by_role("button",name="Print "+number).click()
+            expect(body).to_contain_text("Allow pop-ups")
+            page.get_by_label("Search documents").fill("")
+            if view=="agreements":
+                page.get_by_role("button", name="Download PDF UCR-2027-000207").click()
+                expect(body).to_contain_text("PDF unavailable")
+                page.get_by_role("button", name="New agreement").click()
+                expect(page.get_by_role("link",name="Review rental")).to_be_visible()
+                expect(page.get_by_role("button",name="Create agreement")).to_be_visible()
+            else:
+                page.get_by_role("button", name="New invoice").click()
+                expect(page.locator(".dc-create")).to_contain_text("Valley Stone")
+                expect(page.locator(".dc-create")).not_to_contain_text("Canyon Ridge")
+                expect(page.get_by_role("button",name="Create draft invoice")).to_have_count(1)
+        page.goto(WEB+"/admin?view=reports")
+        expect(body).to_contain_text("$2,165.00")
+        expect(body).to_contain_text("$1,385.00")
+        check_layout("reports")
+        fail_history=True
+        page.get_by_role("button",name="Refresh",exact=True).click()
+        expect(body).to_contain_text("Could not load the complete list")
+        expect(body).not_to_contain_text("$2,165.00")
+        fail_history=False
+        page.get_by_role("button",name="Refresh",exact=True).click()
+        expect(body).to_contain_text("$2,165.00")
+        assert not [p for m,p in calls[start:] if m!="GET" and "/rpc/get_" not in p],calls[start:]
+        for view,label,create,route,expected in [
+            ("agreements","New agreement","Create agreement","/admin/agreement/fresh","All agreements"),
+            ("invoices","New invoice","Create draft invoice","/invoice/newdraft","All invoices")]:
+            page.goto(WEB+"/admin?view="+view)
+            page.get_by_role("button",name=label).click()
+            page.get_by_role("button",name=create).click()
+            page.wait_for_url(WEB+route)
+            print("Checking",route,flush=True)
+            expect(body).to_contain_text("UCR-2027-000210" if view=="agreements" else "INV-2027-000110")
+            page.get_by_role("link", name=expected).click()
+            page.wait_for_url(WEB+"/admin?view="+view)
+            for _ in range(2):
+                page.get_by_role("link",name="Open "+("UCR-2027-000200" if view=="agreements" else "INV-2027-000100")).click()
+                page.get_by_role("link",name=expected).click()
+                page.wait_for_url(WEB+"/admin?view="+view)
+        for rpc in ["create_rental_agreement_for_request","create_invoice_for_agreement"]:
+            assert calls.count(("POST","/rest/v1/rpc/"+rpc))==1
+        for rpc in ["save_rental_rates","issue_invoice","post_invoice_payment","finalize_rental_agreement"]:
+            assert ("POST","/rest/v1/rpc/"+rpc) not in calls
         for view in ["fleet","balances"]:
             page.goto(WEB + "/admin?view="+view)
             expect(page.locator(".uc-brand img")).to_be_visible()

@@ -2,7 +2,7 @@ import { needsLeaseReview } from "../domain/pricing/leaseReview";
 import ApprovedAgreementTerms from "../components/agreement/ApprovedAgreementTerms";
 import { hasApprovedDocument } from "../utils/approvedAgreementDocument";
 import { useEffect, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 
 import AgreementHeader from "../components/agreement/AgreementHeader";
 import AgreementDocumentActions from "../components/agreement/AgreementDocumentActions";
@@ -258,6 +258,7 @@ export default function AgreementPage() {
           >
             ← Back to rental request
           </button>
+          <Link className="document-no-print ml-4 inline-block py-3 text-amber-300 underline" to="/admin?view=agreements">All agreements</Link>
 
           <section className="document-no-print mb-8 rounded-3xl border border-yellow-500/10 bg-[#15110d] p-6">
             <p className="text-xs font-black uppercase tracking-[0.2em] text-[#f4b000]">

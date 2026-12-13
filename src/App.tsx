@@ -27,8 +27,7 @@ function App() {
     return () => window.removeEventListener("focus", refresh);
   }, []);
 
-  return (
-    <AnimatePresence mode="wait">
+  const routes = (
       <Routes location={location} key={location.pathname}>
         <Route path="/" element={<HomePage />} />
         <Route path="/equipment" element={<EquipmentPage />} />
@@ -76,8 +75,11 @@ function App() {
           </main>
         } />
       </Routes>
-    </AnimatePresence>
   );
+
+  // Staff navigation must not wait for a previous screen's exit animation.
+  const staffRoute = /^\/(admin|invoice)(\/|$)/.test(location.pathname);
+  return staffRoute ? routes : <AnimatePresence mode="wait">{routes}</AnimatePresence>;
 }
 
 export default App;

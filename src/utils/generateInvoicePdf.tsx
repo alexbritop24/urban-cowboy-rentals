@@ -46,7 +46,7 @@ export const invoicePdfBrowserDependencies: InvoicePdfBrowserDependencies = {
 };
 
 const dependenciesWith = (
-  overrides: Partial<InvoicePdfBrowserDependencies>
+  overrides: Partial<InvoicePdfBrowserDependencies>,
 ): InvoicePdfBrowserDependencies => ({
   ...invoicePdfBrowserDependencies,
   ...overrides,
@@ -79,7 +79,7 @@ const captureError = (operation: () => void): unknown => {
 
 const reportSecondaryErrors = (
   dependencies: InvoicePdfBrowserDependencies,
-  errors: unknown[]
+  errors: unknown[],
 ): void => {
   for (const error of errors) {
     if (error !== undefined) dependencies.reportCleanupError(error);
@@ -89,7 +89,7 @@ const reportSecondaryErrors = (
 const scheduleCleanup = (
   dependencies: InvoicePdfBrowserDependencies,
   cleanup: () => void,
-  delayMs: number
+  delayMs: number,
 ): void => {
   dependencies.schedule(() => {
     const cleanupError = captureError(cleanup);
@@ -112,13 +112,24 @@ export const safeInvoicePdfFilename = (invoiceNumber: string): string => {
 
 export async function downloadInvoicePdf(
   invoice: Invoice,
-  overrides: Partial<InvoicePdfBrowserDependencies> = {}
+  overrides: Partial<InvoicePdfBrowserDependencies> = {},
 ): Promise<void> {
   const dependencies = dependenciesWith(overrides);
   const blob = await dependencies.renderPdf(invoice);
+  downloadPdfBlob(
+    blob,
+    safeInvoicePdfFilename(invoice.invoice_number),
+    dependencies,
+  );
+}
+export function downloadPdfBlob(
+  blob: Blob,
+  filename: string,
+  dependencies = invoicePdfBrowserDependencies,
+) {
   const objectUrl = dependencies.createObjectUrl(blob);
   const revokeObjectUrl = createRetryableOnce(() =>
-    dependencies.revokeObjectUrl(objectUrl)
+    dependencies.revokeObjectUrl(objectUrl),
   );
   let link: InvoicePdfDownloadLink | undefined;
   let operationError: unknown;
@@ -126,12 +137,12 @@ export async function downloadInvoicePdf(
   try {
     link = dependencies.createDownloadLink();
     link.href = objectUrl;
-    link.download = safeInvoicePdfFilename(invoice.invoice_number);
+    link.download = filename;
     link.click();
     scheduleCleanup(
       dependencies,
       revokeObjectUrl,
-      invoicePdfObjectUrlRevokeDelayMs
+      invoicePdfObjectUrlRevokeDelayMs,
     );
   } catch (error) {
     operationError = error;
@@ -147,8 +158,8 @@ export async function downloadInvoicePdf(
     reportSecondaryErrors(
       dependencies,
       [linkCleanupError, urlCleanupError].filter(
-        (error) => error !== undefined && error !== primaryError
-      )
+        (error) => error !== undefined && error !== primaryError,
+      ),
     );
     throw primaryError;
   }
@@ -157,13 +168,25 @@ export async function downloadInvoicePdf(
 export async function printInvoicePdf(
   invoice: Invoice,
   destination: InvoicePdfPrintDestination,
-  overrides: Partial<InvoicePdfBrowserDependencies> = {}
+  overrides: Partial<InvoicePdfBrowserDependencies> = {},
 ): Promise<void> {
   const dependencies = dependenciesWith(overrides);
+  return openPdfForPrint(
+    () => dependencies.renderPdf(invoice),
+    destination,
+    dependencies,
+  );
+}
+
+export async function openPdfForPrint(
+  render: () => Promise<Blob>,
+  destination: InvoicePdfPrintDestination,
+  dependencies = invoicePdfBrowserDependencies,
+) {
   let disposeObjectUrl: (() => void) | undefined;
 
   try {
-    const blob = await dependencies.renderPdf(invoice);
+    const blob = await render();
 
     if (destination.closed) {
       throw new InvoicePdfWindowClosedError();
@@ -171,7 +194,7 @@ export async function printInvoicePdf(
 
     const destinationUrl = dependencies.createObjectUrl(blob);
     const revokeObjectUrl = createRetryableOnce(() =>
-      dependencies.revokeObjectUrl(destinationUrl)
+      dependencies.revokeObjectUrl(destinationUrl),
     );
     let disposed = false;
     let listenerAttached = false;
@@ -188,7 +211,10 @@ export async function printInvoicePdf(
           : undefined;
       }
       const urlCleanupError = captureError(revokeObjectUrl);
-      reportSecondaryErrors(dependencies, [listenerCleanupError, urlCleanupError]);
+      reportSecondaryErrors(dependencies, [
+        listenerCleanupError,
+        urlCleanupError,
+      ]);
     };
     disposeObjectUrl = dispose;
 
@@ -202,7 +228,7 @@ export async function printInvoicePdf(
       try {
         dependencies.schedule(
           monitorPopupClosure,
-          invoicePdfPopupClosePollDelayMs
+          invoicePdfPopupClosePollDelayMs,
         );
       } catch (error) {
         dispose();
@@ -216,7 +242,7 @@ export async function printInvoicePdf(
       if (listenerAttached) {
         listenerAttached = false;
         const listenerCleanupError = captureError(() =>
-          destination.removeEventListener("load", handleLoad)
+          destination.removeEventListener("load", handleLoad),
         );
         if (listenerCleanupError !== undefined) {
           dependencies.reportCleanupError(listenerCleanupError);
@@ -227,7 +253,7 @@ export async function printInvoicePdf(
         scheduleCleanup(
           dependencies,
           dispose,
-          invoicePdfObjectUrlRevokeDelayMs
+          invoicePdfObjectUrlRevokeDelayMs,
         );
       } catch (error) {
         dispose();
@@ -235,15 +261,8 @@ export async function printInvoicePdf(
       }
     };
 
-    scheduleCleanup(
-      dependencies,
-      dispose,
-      invoicePdfFallbackRevokeDelayMs
-    );
-    dependencies.schedule(
-      monitorPopupClosure,
-      invoicePdfPopupClosePollDelayMs
-    );
+    scheduleCleanup(dependencies, dispose, invoicePdfFallbackRevokeDelayMs);
+    dependencies.schedule(monitorPopupClosure, invoicePdfPopupClosePollDelayMs);
 
     listenerAttached = true;
     destination.addEventListener("load", handleLoad, { once: true });

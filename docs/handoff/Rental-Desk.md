@@ -4,7 +4,7 @@
 
 ## Start of day
 
-1. Open Rentals and refresh. If a warning says some records are missing, check the original bookings before relying on the counts.
+1. Open **Dashboard** and refresh the rental queue. If a warning says some records are missing, check the original bookings before relying on the counts.
 2. Select **Overdue** first. Check the return time and whether someone already received the equipment. Follow up with the renter if needed. A late label never charges a fee.
 3. Select **Starting today**. Review the pickup or delivery arrangement, documents, payment, approval and any changes to availability. A scheduled rental still needs a valid approval before release.
 4. Select **Due today**. Confirm the return plan. A late return can also be due today. The counts overlap.
@@ -15,6 +15,21 @@
 Select a day to see starts and final returns for scheduled and active rentals. Use the arrows to move seven days and **Today** to come back. Select a name in the daily schedule to open the rental. Times are local to Utah. If you see **Time TBD**, confirm the time with the customer. On a phone, use **Menu** to switch between views. For multi-item orders, open the rental for each item's own dates. The schedule shows the first start and last return of the entire order. It does not establish individual machine availability.
 
 Use **New rental** for calls and walk-ins. Select **Filters** for status, payment or priority. Search by customer, phone or equipment. Select a row to open it. Selecting a count or a day resets other filters. Use **Clear filters** to return to the full list.
+
+## Find or create a document
+
+1. Select **Rental agreements** or **Invoices**. Search by number, customer, business, or equipment. Pick a status to narrow the list. Choose **Open** for details, the download arrow for a PDF, or the printer to open a printable PDF. If pop-ups are blocked, download the PDF and print the saved file.
+2. Choose **New agreement** to find an existing request. Select **Review rental** if availability or insurance still needs attention. Choose **Create agreement** only after confirming the renter, dates, equipment and price. Resolve any lease warning before signing. Record acceptance and complete the document checks before finalizing.
+3. Choose **New invoice** to see finalized agreements without an original invoice. Select **Create draft invoice**, verify charges, then issue it from the invoice page. For an existing invoice, search its number in **Invoices**. Recording a settled payment is separate from collecting it.
+4. If a list fails to load or warns of missing links, refresh and check the underlying rental before acting. Test records are excluded from normal lists. A blocked PDF requires review of the saved document.
+
+## Check or change prices
+
+Use **Equipment** to check published prices. In **Settings → Price editor**, select a machine and edit its rates. Expand **Preview prices before publishing** to check common durations. Switching equipment retains pending edits while the editor stays open. Publish each machine separately before leaving Settings. Confirm the published prices in **Equipment**. Existing agreements and invoices keep their saved amounts.
+
+## Monthly billing
+
+In **Reports**, choose an issue month. The summary covers original USD rental invoices issued that month in Utah, including deposits. It excludes drafts, cancellations, voids and adjustments. Still outstanding is the current balance on those invoices. Filters narrow the list below the totals. Use receipts for cash reconciliation.
 
 ## End of day
 
@@ -34,11 +49,11 @@ The current database checks inclusive UTC calendar dates. An evening pickup in U
 
 ## Guided processing
 
-Open a request and select the suggested next step, or choose a numbered section. The links move to the existing controls without changing records. The same checklist handles initial availability and final approval. If requirements cannot be loaded, refresh and check the record before continuing. For payment, open the finalized agreement to access its invoice, or use Balances for an existing outstanding invoice.
+Open a request and select the suggested next step, or choose a numbered section. The links move to the existing controls without changing records. The same checklist handles initial availability and final approval. If requirements cannot be loaded, refresh and check the record before continuing. For payment, open the finalized agreement to access its invoice, or use **Payments & balances** for an existing outstanding invoice.
 
 ## Outstanding balances
 
-Select **Balances**, refresh and choose **Past due** to prioritize collections. The amounts come from issued, partially paid or overdue USD invoices with a positive balance. The view treats an invoice as past due after its Utah due date or when marked overdue. It excludes drafts, cancelled, voided, settled and test records. Unlinked or unsupported invoices require separate review. Check the invoice against the external receipt before recording payment. No reminders or charges are triggered by opening this page.
+Select **Payments & balances**, refresh and choose **Past due** to prioritize collections. The amounts come from issued, partially paid or overdue USD invoices with a positive balance. The view treats an invoice as past due after its Utah due date or when marked overdue. It excludes drafts, cancelled, voided, settled and test records. Unlinked or unsupported invoices require separate review. Check the invoice against the external receipt before recording payment. No reminders or charges are triggered by opening this page.
 
 ## Additional acceptance checks
 

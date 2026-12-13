@@ -126,8 +126,8 @@
 }
 .uc-rail nav a,
 .uc-rail button {
-  padding: 13px 12px;
-  gap: 12px;
+  padding: 11px 10px;
+  gap: 9px;
   font-size: 14px;
   font-weight: 540;
   color: #c9cbca;
@@ -972,25 +972,6 @@
   .uc-rail nav p {
     display: none;
   }
-  #desk-links {
-    justify-content: flex-end;
-  }
-  #desk-links,
-  .uc-rail nav {
-    flex-direction: row;
-    display: flex;
-    align-items: center;
-    gap: 4px;
-  }
-  .uc-rail nav a,
-  .uc-rail #desk-links > button {
-    margin: 0;
-    padding: 11px 9px;
-    font-size: 12px;
-    gap: 6px;
-  }
-}
-@media (max-width: 950px) {
   .uc-rail {
     flex-wrap: wrap;
   }
@@ -1262,9 +1243,7 @@
     padding: 4px 7px;
     font-size: 11px;
   }
-  .uc-rail nav a:last-child {
-    grid-column: span 2;
-  }
+
   .op-tools .op-grid th:first-child {
     width: 121px;
   }

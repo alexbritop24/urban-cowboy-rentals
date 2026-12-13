@@ -54,10 +54,12 @@ async function readBalances() {
   if (error || !data || count !== data.length) throw new Error();
   return data as unknown as Balance[];
 }
-function Records<T>({
+export function Records<T>({
+  refreshLabel = "Refresh",
   load,
   children,
 }: {
+  refreshLabel?: string;
   load: () => Promise<T[]>;
   children: (rows: T[]) => React.ReactNode;
 }) {
@@ -81,6 +83,7 @@ function Records<T>({
     <>
       <button
         className="op-refresh"
+        aria-label={refreshLabel}
         disabled={!rows && !failed}
         onClick={() => {
           setRows(null);

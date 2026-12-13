@@ -6,6 +6,7 @@ import { needsContact, type Contact } from "../utils/requestContact";
 import PaymentLinkEditor from "../components/admin/PaymentLinkEditor";
 import { nextRentalStates } from "../domain/services/rentalTransitions";
 import EquipmentPricing from "../components/admin/EquipmentPricing";
+import DocumentWorkspace from "../components/admin/DocumentWorkspace";
 import CustomerDirectory from "../components/admin/CustomerDirectory";
 import { operationalDashboardRecords } from "../utils/dashboardRecords";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -22,7 +23,6 @@ import { rentalDateRangesOverlapInclusive } from "../domain/availability/rentalA
 import { DeskNavigation, DeskOverview } from "../components/admin/RentalDesk";
 import { schedule } from "../utils/rentalDesk";
 import SEO from "../components/seo/SEO";
-import PageTransition from "../components/ui/PageTransition";
 import { supabase } from "../lib/supabase";
 import { createRentalAgreement } from "../services/agreementService";
 import { applicationFeatureFlags } from "../config/featureFlags";
@@ -124,15 +124,17 @@ const AdminDashboardPage = () => {
   const [searchParams] = useSearchParams();
   const requestedId = searchParams.get("request");
   const isCreating = requestedId === "new";
-  const view = searchParams.get("view");
+  const tab = searchParams.get("view");
+  const view = requestedId ? null : tab === "pricing" ? "settings" : tab;
   const workspaceHeading = useRef<HTMLDivElement>(null);
-  const previousRequestedId = useRef(requestedId);
+  const previousScreen = useRef(requestedId ?? view);
 
   useEffect(() => {
-    if (previousRequestedId.current === requestedId) return;
-    previousRequestedId.current = requestedId;
+    const screen = requestedId ?? view;
+    if (previousScreen.current === screen) return;
+    previousScreen.current = screen;
     workspaceHeading.current?.focus();
-  }, [requestedId]);
+  }, [requestedId, view]);
 
   const [guide,setGuide]=useState<Checklist|null>(null);
   const [requests, setRequests] = useState<RentalRequest[]>([]);
@@ -588,14 +590,14 @@ const hasDateConflict = (
   };
 
   return (
-    <PageTransition>
+    <>
       <SEO
         title="Admin Dashboard | Urban Cowboy Rentals"
         description="Internal rental request dashboard for Urban Cowboy Rentals."
       />
 
       <div className="uc-shell">
-        <DeskNavigation view={view} logout={handleLogout} busy={isLoggingOut}/>
+        <DeskNavigation view={requestedId ? "rentals" : view} logout={handleLogout} busy={isLoggingOut}/>
         <main className="uc-work">
           <div className="mx-auto max-w-[1440px]">
             <div ref={workspaceHeading} tabIndex={-1} className="outline-none">
@@ -605,11 +607,14 @@ const hasDateConflict = (
                 <DeskOverview requests={operationalRequests} now={now} filter={statusFilter} choose={choose}
                   offset={offset} move={n=>{setOffset(n); if(statusFilter.startsWith("day:")) setStatusFilter("all");}}/>}
             </div>
-            {view === "fleet" || view === "balances" ? <OperatorTools view={view} now={now}/> : view === "pricing" ? <EquipmentPricing /> : view === "customers" ? (
+            {view === "fleet" || view === "balances" ? <OperatorTools view={view} now={now}/> : view === "settings" || view === "equipment" ? <EquipmentPricing key={view} editing={view === "settings"} /> :
+              view === "agreements" || view === "invoices" || view === "reports" ? <DocumentWorkspace key={view} view={view} now={now}/> :
+              view === "customers" ? (
               requestLoadState === "loading" ? <p role="status" className="mt-5 text-[#fff7ed]">Loading customers…</p> : requestLoadError ? <div role="alert" className="mt-5 text-[#fff7ed]">{requestLoadError}<button className="ml-3 underline" onClick={() => void fetchRequests()}>Retry</button></div> : <CustomerDirectory requests={operationalRequests} onChanged={() => void fetchRequests()} />
             ) : <>
+            {view === "rentals" && <div className="uc-title mb-6"><h1>Rentals</h1><Link to="/admin?request=new">+ New rental</Link></div>}
             {requestedId && (
-              <Link to="/admin" className="mt-5 inline-flex rounded-md px-1 py-2 text-sm font-semibold text-[#ffd98a] hover:underline">
+              <Link to="/admin?view=rentals" className="mt-5 inline-flex rounded-md px-1 py-2 text-sm font-semibold text-[#ffd98a] hover:underline">
                 ← Back to requests
               </Link>
             )}
@@ -1172,7 +1177,7 @@ const hasDateConflict = (
           </div>
         </main>
       </div>
-    </PageTransition>
+    </>
   );
 };
 
