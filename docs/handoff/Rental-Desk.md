@@ -12,9 +12,9 @@
 
 ## Run the week
 
-Select a day to see starts and final returns for scheduled and active rentals. Use the arrows to move seven days and **Today** to come back. On a phone, swipe the days horizontally. For multi-item orders, open the rental for each item's own dates. The schedule shows the first start and last return of the entire order. It does not establish individual machine availability.
+Select a day to see starts and final returns for scheduled and active rentals. Use the arrows to move seven days and **Today** to come back. Select a name in the daily schedule to open the rental. Times are local to Utah. If you see **Time TBD**, confirm the time with the customer. On a phone, use **Menu** to switch between views. For multi-item orders, open the rental for each item's own dates. The schedule shows the first start and last return of the entire order. It does not establish individual machine availability.
 
-Use **New rental request** for calls and walk-ins. Search by customer, phone or equipment. Select a row to open it. Selecting a count or a day resets other filters. Use **Clear filters** to return to the full list.
+Use **New rental** for calls and walk-ins. Select **Filters** for status, payment or priority. Search by customer, phone or equipment. Select a row to open it. Selecting a count or a day resets other filters. Use **Clear filters** to return to the full list.
 
 ## End of day
 

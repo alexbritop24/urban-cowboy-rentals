@@ -1,3 +1,4 @@
+import { Search, SlidersHorizontal, RefreshCw } from "lucide-react";
 import { OperatorTools, RentalGuide } from "../components/admin/OperatorTools";
 import type { RentalApprovalChecklist as Checklist } from "../domain/models/rentalApproval";
 import RequestContact from "../components/admin/RequestContact";
@@ -168,11 +169,13 @@ const AdminDashboardPage = () => {
     const timer = window.setInterval(() => setNow(Date.now()), 30000);
     return () => window.clearInterval(timer);
   }, []);
+  const [filtersOpen,setFiltersOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [paymentFilter, setPaymentFilter] = useState("all");
   const [priorityFilter, setPriorityFilter] = useState("all");
 
+  const extraFilters = [statusFilter,paymentFilter,priorityFilter].filter(value=>value!=="all").length;
   const noteSaveTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>(
     {}
   );
@@ -352,7 +355,7 @@ const AdminDashboardPage = () => {
     setPriorityFilter("all");
     setPaymentFilter("all");
     setStatusFilter(key === statusFilter ? "all" : key);
-    if (key !== "all" && window.matchMedia("(max-width: 680px)").matches) {
+    if (key !== "all" && !key.startsWith("day:") && window.matchMedia("(max-width: 680px)").matches) {
       queueHeading.current?.focus();
     }
     setSort(["out","returns","late"].includes(key) ? "end" : "recent");
@@ -626,20 +629,31 @@ const hasDateConflict = (
                 </div>
               )}
               {!requestedId && (
-                <div className="mb-5 space-y-4">
+                <div className="uc-toolbar">
                   <div className="uc-bar">
-                    <h2 ref={queueHeading} tabIndex={-1}>Rentals <span aria-live="polite">{filteredRequests.length} of {operationalRequests.length}</span></h2>
-                    <button onClick={()=>choose("all")}>Clear filters</button>
+                    <h2 ref={queueHeading} tabIndex={-1}>Rental queue <span aria-live="polite">{filteredRequests.length===operationalRequests.length?filteredRequests.length:filteredRequests.length+" of "+operationalRequests.length}</span></h2>
+                    {(extraFilters>0 || searchTerm || sort!=="recent") && <button onClick={()=>choose("all")}>Clear filters</button>}
                   </div>
-                  <div className="uc-controls">
+                  <div className="uc-controls"><label className="uc-search"><Search size={16}/>
                     <input
                       type="search"
                       aria-label="Search requests"
                       value={searchTerm}
                       onChange={(e) => setSearchTerm(e.target.value)}
-                      placeholder="Search customers or equipment"
+                      placeholder="Search rentals"
                       className={queueControlClass}
                     />
+                    </label>
+                    <button className="uc-filter" aria-controls="queue-filters" aria-expanded={filtersOpen} onClick={()=>setFiltersOpen(!filtersOpen)}><SlidersHorizontal size={16}/>Filters{extraFilters>0?" ("+extraFilters+")":""}</button>
+                    <select aria-label="Sort rentals" value={sort} onChange={e=>setSort(e.target.value)} className={queueControlClass}>
+                      <option value="recent">Newest first</option>
+                      <option value="start">Start date</option>
+                      <option value="end">Return date</option>
+                      <option value="customer">Customer</option>
+                    </select>
+                    <button aria-label="Refresh rentals" title="Refresh rentals" onClick={fetchRequests} disabled={isRefreshingRequests || requestLoadState==="loading"}><RefreshCw className={isRefreshingRequests?"animate-spin":""} size={16}/></button>
+                  </div>
+                  <div id="queue-filters" hidden={!filtersOpen}>
                     <select aria-label="Request status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={queueControlClass}>
                       <option value="all">All statuses</option>
                       {statusFilter.startsWith("day:") && <option value={statusFilter}>{statusFilter.slice(4)}</option>}
@@ -659,20 +673,6 @@ const hasDateConflict = (
                       <option value="all">All priorities</option>
                       {priorityOptions.map((priority) => <option key={priority} value={priority}>{priority}</option>)}
                     </select>
-                    <select aria-label="Sort rentals" value={sort} onChange={e=>setSort(e.target.value)} className={queueControlClass}>
-                      <option value="recent">Newest first</option>
-                      <option value="start">Start date</option>
-                      <option value="end">Return date</option>
-                      <option value="customer">Customer</option>
-                    </select>
-                    <button
-                      type="button"
-                      onClick={fetchRequests}
-                      disabled={isRefreshingRequests || requestLoadState === "loading"}
-                      className={`${queueControlClass} hover:bg-white/10 disabled:opacity-50`}
-                    >
-                      {isRefreshingRequests ? "Refreshing…" : "Refresh"}
-                    </button>
                   </div>
                 </div>
               )}

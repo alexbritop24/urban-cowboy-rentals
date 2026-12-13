@@ -1,3 +1,4 @@
+import { equipmentPhotos } from "./equipmentPhotos";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { ChevronLeft, ChevronRight, ArrowUpRight } from "lucide-react";
@@ -129,9 +130,8 @@ function CalendarGrid({ rows, now }: { rows: FleetRecord[]; now: number }) {
   return (
     <>
       <p>
-        Includes the return day. Dates follow the approval system’s UTC
-        calendar. Check Utah pickup times in the rental. Blank days show no
-        recorded activity. Always run the availability check.
+        UTC dates include the return day. Check Utah times in each rental and
+        verify availability before booking.
       </p>
       {review.length > 0 && (
         <details className="op-review">
@@ -175,7 +175,7 @@ function CalendarGrid({ rows, now }: { rows: FleetRecord[]; now: number }) {
             <tr>
               <th>Equipment</th>
               {days.map((d) => (
-                <th key={d}>
+                <th key={d} aria-current={d === today ? "date" : undefined}>
                   {dateLabel(d, { weekday: "short" })}
                   <br />
                   {label(d)}
@@ -187,12 +187,23 @@ function CalendarGrid({ rows, now }: { rows: FleetRecord[]; now: number }) {
             {filtered.map((m) => (
               <tr key={m.key}>
                 <th scope="row">
-                  {m.name}
-                  <small>
-                    {m.serial
-                      ? "Unit · " + m.serial.slice(-6)
-                      : "By equipment type"}
-                  </small>
+                  <div className="op-unit">
+                    {equipmentPhotos.has(m.name) && (
+                      <img
+                        alt=""
+                        loading="lazy"
+                        src={equipmentPhotos.get(m.name)}
+                      />
+                    )}
+                    <div>
+                      {m.name}
+                      <small>
+                        {m.serial
+                          ? "Unit · " + m.serial.slice(-6)
+                          : "By equipment type"}
+                      </small>
+                    </div>
+                  </div>
                 </th>
                 {days.map((day) => {
                   const slots = m.slots.filter(
@@ -207,7 +218,7 @@ function CalendarGrid({ rows, now }: { rows: FleetRecord[]; now: number }) {
                         ? "On rent"
                         : slots[0]?.state;
                   return (
-                    <td key={day}>
+                    <td key={day} data-today={day === today}>
                       {!slots.length ? (
                         "—"
                       ) : (
@@ -245,8 +256,9 @@ function CalendarGrid({ rows, now }: { rows: FleetRecord[]; now: number }) {
       </div>
       {!filtered.length && <p>No matching equipment.</p>}
       <p>
-        Inquiries and overlaps need review. A late unit stays flagged until its
-        return is recorded. Equipment without a serial is grouped by type.
+        Blank days show no recorded activity. Inquiries and overlaps need
+        review. A late unit stays flagged until its return is recorded.
+        Equipment without a serial is grouped by type.
       </p>
     </>
   );

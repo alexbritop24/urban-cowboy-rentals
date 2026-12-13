@@ -95,3 +95,47 @@ export function nextAction(r: DeskRental, now: number) {
   if (r.status === "quote_sent") return "Follow up on quote";
   return "Review rental";
 }
+
+const utahClock = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Denver",
+  hour: "numeric",
+  minute: "2-digit",
+  hour12: true,
+});
+
+export function dailyAgenda(requests: DeskRental[], day: string, now: number) {
+  return requests
+    .flatMap((request) => {
+      const period = schedule(request, now);
+      const events = [];
+      for (const kind of ["start", "return"] as const) {
+        const isStart = kind === "start";
+        if (
+          isStart
+            ? !period.booked || period.start !== day
+            : !(period.booked || period.out) || period.end !== day
+        )
+          continue;
+        const raw = isStart ? request.pickup_date : request.return_date;
+        const timestamp =
+          raw && /T.*(Z|[+-]\d\d:?\d\d)$/i.test(raw) ? Date.parse(raw) : NaN;
+        events.push({
+          request,
+          kind,
+          label: isStart
+            ? /deliver/i.test(request.fulfillment_type ?? "")
+              ? "Delivery"
+              : /pick/i.test(request.fulfillment_type ?? "")
+                ? "Pickup"
+                : "Start"
+            : "Return",
+          time: Number.isFinite(timestamp)
+            ? utahClock.format(timestamp)
+            : "Time TBD",
+          order: Number.isFinite(timestamp) ? timestamp : Infinity,
+        });
+      }
+      return events;
+    })
+    .sort((a, b) => a.order - b.order);
+}

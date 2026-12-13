@@ -140,19 +140,34 @@ def check(browser, dist, multi):
         page.goto(WEB + "/admin")
         print("Checking", page.url, flush=True)
         expect(body).to_contain_text("Quote $1,200.00")
-        for width in [1440, 1024, 768, 375]:
+        for width in [1440, 1111, 1024, 951, 768, 741, 320, 375]:
             page.set_viewport_size({"width": width, "height": 980})
             assert page.evaluate("document.body.scrollWidth <= innerWidth")
             assert page.locator(".uc-work").evaluate("(e)=>e.scrollWidth<=e.clientWidth")
-            if os.getenv("DESK_PREVIEW") and width in [1440,375]:
+            if 950 < width <= 1110:
+                assert page.locator(".uc-brand").bounding_box()["x"] + page.locator(".uc-brand").bounding_box()["width"] + 12 <= page.locator(".uc-rail nav").bounding_box()["x"]
+            if os.getenv("DESK_PREVIEW") and width in [1440,375,768,320,951]:
+                page.evaluate("document.fonts.ready")
                 page.locator(".uc-equipment img").first.evaluate("(img)=>img.decode()")
-                page.screenshot(full_page=width==375,path=os.environ["DESK_PREVIEW"] + "/desk-"+str(width)+".png",animations="disabled")
+                page.screenshot(full_page=False,path=os.environ["DESK_PREVIEW"] + "/desk-"+str(width)+".png",animations="disabled")
+        if os.getenv("DESK_PREVIEW"):
+            page.screenshot(full_page=True,path=os.environ["DESK_PREVIEW"]+"/desk-375-full.png",animations="disabled")
+        expect(page.get_by_label("Daily schedule")).to_contain_text("10:00 AM")
+        expect(page.get_by_label("Daily schedule")).to_contain_text("4:00 PM")
+        page.get_by_role("button",name="Menu",exact=True).click()
+        expect(page.get_by_role("navigation",name="Staff workspace")).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(page.get_by_role("navigation",name="Staff workspace")).not_to_be_visible()
+        expect(page.get_by_role("button",name="Menu",exact=True)).to_be_focused()
+        page.get_by_role("button",name="2027-05-03, 1 starts, 0 returns").press("Enter")
+        expect(page.get_by_label("Daily schedule")).to_contain_text("Delivery")
+        page.get_by_role("button",name="Today",exact=True).click()
         page.get_by_role("button",name="Overdue 1").click()
         expect(body).to_contain_text("Canyon Ridge")
-        expect(body).not_to_contain_text("Alta Gardens")
+        expect(page.get_by_role("list",name="Rental requests")).not_to_contain_text("Alta Gardens")
         page.get_by_role("button",name="2027-05-02, 1 starts, 1 returns").click()
-        expect(body).to_contain_text("Alta Gardens")
-        expect(body).to_contain_text("Westfield Paving")
+        expect(page.get_by_role("list",name="Rental requests")).to_contain_text("Alta Gardens")
+        expect(page.get_by_label("Daily schedule")).to_contain_text("Westfield Paving")
         expect(body).not_to_contain_text("Canyon Ridge")
         page.get_by_role("button",name="Next seven days").click()
         expect(page.get_by_role("button",name="2027-05-09, 0 starts, 0 returns")).to_be_visible()
@@ -162,6 +177,7 @@ def check(browser, dist, multi):
         page.get_by_label("Search requests").fill("Westfield")
         expect(page.get_by_role("list",name="Rental requests").get_by_role("listitem")).to_have_count(1)
         page.get_by_role("button",name="Clear filters").click()
+        page.get_by_role("button",name="Filters",exact=True).click()
         page.get_by_label("Request status", exact=True).select_option("contact")
         expect(body).to_contain_text("Morgan Reed")
         expect(body).not_to_contain_text("Riley Brooks")

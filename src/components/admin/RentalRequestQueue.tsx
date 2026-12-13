@@ -1,20 +1,22 @@
 import { ChevronRight, Package } from "lucide-react";
 import { Link } from "react-router-dom";
-import catalog from "../../data/publicRentalCatalog.json";
+import { equipmentPhotos } from "./equipmentPhotos";
 import { formatDocumentCurrency } from "../../utils/documentPresentation";
 import {
   dateLabel,
+  localDay,
   nextAction,
   schedule,
   type DeskRental,
 } from "../../utils/rentalDesk";
 import { needsContact } from "../../utils/requestContact";
 
-const photos = new Map(
-  catalog.map((item) => [item.name, "/rental-thumbnails/" + item.id + ".webp"]),
-);
-const short = (value: string) =>
-  dateLabel(value, { month: "short", day: "numeric", year: "2-digit" });
+const short = (value: string, year: boolean) =>
+  dateLabel(value, {
+    month: "short",
+    day: "numeric",
+    year: year ? "numeric" : undefined,
+  });
 export default function RentalRequestQueue({
   requests,
   now,
@@ -22,6 +24,7 @@ export default function RentalRequestQueue({
   requests: DeskRental[];
   now: number;
 }) {
+  const thisYear = localDay(new Date(now).toISOString()).slice(0, 4);
   return (
     <>
       <div className="uc-row uc-head" aria-hidden="true">
@@ -34,7 +37,10 @@ export default function RentalRequestQueue({
       <ul aria-label="Rental requests">
         {requests.map((r) => {
           const { start, end, late, out } = schedule(r, now);
-          const image = photos.get(r.equipment_requested);
+          const showYear = [start, end].some(
+            (day) => day && !day.startsWith(thisYear),
+          );
+          const image = equipmentPhotos.get(r.equipment_requested);
           const name = r.business_name || r.full_name;
           const status = (r.status || "new").replaceAll("_", " ");
           return (
@@ -56,7 +62,7 @@ export default function RentalRequestQueue({
                   </div>
                 </div>
                 <div>
-                  {short(start)} – {short(end)}
+                  {short(start, showYear)} – {short(end, showYear)}
                   <small>{r.fulfillment_type || "Method pending"}</small>
                 </div>
                 <div>
@@ -81,7 +87,7 @@ export default function RentalRequestQueue({
                     <small className="uc-warn">Date conflict</small>
                   )}
                 </div>
-                <div className="capitalize">
+                <div className="capitalize" data-payment={r.payment_status}>
                   {r.payment_status?.replaceAll("_", " ") || "Unknown"}
                   {!!r.quote_amount &&
                     ["manual", "published"].includes(r.pricing_basis ?? "") && (

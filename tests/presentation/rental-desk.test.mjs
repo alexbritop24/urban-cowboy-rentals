@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  dailyAgenda,
   localDay,
   nextAction,
   schedule,
@@ -69,4 +70,33 @@ test("server availability enables quote review only with a usable price", () => 
     nextAction({ ...draft, availability_status: "pending_review" }, now),
     "Check availability",
   );
+});
+
+test("agenda converts timed events to Utah, sorts them and puts date-only items last", () => {
+  const pickup = {
+    ...row,
+    id: "a",
+    status: "confirmed",
+    fulfillment_type: "Pickup",
+  };
+  const dateOnly = {
+    ...pickup,
+    id: "b",
+    pickup_date: "2026-12-12",
+    return_date: "2026-12-14",
+  };
+  const entries = dailyAgenda(
+    [dateOnly, pickup, { ...pickup, id: "c", status: "cancelled" }],
+    "2026-12-12",
+    now,
+  );
+  assert.deepEqual(
+    entries.map((e) => [e.request.id, e.label, e.time]),
+    [
+      ["a", "Pickup", "11:00 AM"],
+      ["a", "Return", "6:00 PM"],
+      ["b", "Pickup", "Time TBD"],
+    ],
+  );
+  assert.equal(dailyAgenda([row], "2026-12-13", now).length, 0);
 });
