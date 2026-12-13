@@ -10,15 +10,14 @@ import type {
   RentalRequestItemDraft,
   RentalRequestSubmission,
 } from "../domain/models/rentalRequestWorkflow";
-import {
-  calculateRentalItemPricing,
-  calculateRentalItemsSubtotal,
-} from "../domain/pricing/rentalPricing";
+import { publishedPrice, publishedSubtotal } from "../domain/pricing/publishedRates";
+import { bookingInputTime, mountainBookingDateTimeToIso } from "../utils/bookingDateTime";
+import type { RentalPrices } from "../hooks/useRentalPrices";
 import { validateRentalRequestSubmission } from "../domain/validators/rentalRequestWorkflowValidators";
 
 export interface RentalRequestItemPricingViewModel {
-  billableDays: number;
   lineTotal: number;
+  basis: string;
 }
 
 export interface RentalRequestPricingViewModel {
@@ -85,24 +84,31 @@ export const selectRentalRequestDraftEquipment = (
   };
 };
 
+export const withCurrentRates = (items: readonly RentalRequestItemDraft[], rows: RentalPrices[]) =>
+  items.map(item => {
+    const row = rows.find(price => price.equipment_id === item.equipmentId);
+    return { ...item, dailyRate: row?.daily_rate ?? 0, rates: row?.rates ?? [] };
+  });
+
+export const withBookingInstants = (item: RentalRequestItemDraft): RentalRequestItemDraft => ({
+  ...item,
+  startDate: mountainBookingDateTimeToIso(item.startDate) ?? "",
+  endDate: mountainBookingDateTimeToIso(item.endDate) ?? "",
+});
+
 export const prepareRentalRequestItemPricing = (
   item: RentalRequestItemDraft
 ): RentalRequestItemPricingViewModel | null => {
-  try {
-    return calculateRentalItemPricing(item);
-  } catch {
-    return null;
-  }
+  const schedule = withBookingInstants(item);
+  const price = publishedPrice(schedule);
+  return price && { lineTotal: price.total, basis: price.basis };
 };
 
 export const prepareRentalRequestPricing = (
   items: readonly RentalRequestItemDraft[]
 ): RentalRequestPricingViewModel | null => {
-  try {
-    return { subtotal: calculateRentalItemsSubtotal(items) };
-  } catch {
-    return null;
-  }
+  const subtotal = publishedSubtotal(items.map(withBookingInstants));
+  return subtotal === null ? null : { subtotal };
 };
 
 export const validateRentalRequestFormSubmission = (
@@ -111,7 +117,9 @@ export const validateRentalRequestFormSubmission = (
 
 export const prepareRentalRequestDraftsForEditing = (
   items: readonly RentalRequestItem[]
-): RentalRequestItemDraft[] => rentalRequestItemsToDrafts(items);
+): RentalRequestItemDraft[] => rentalRequestItemsToDrafts(items).map(item => ({
+  ...item, startDate: bookingInputTime(item.startDate), endDate: bookingInputTime(item.endDate),
+}));
 
 export const isRentalRequestStatusEditable = (status: string): boolean =>
   status === "new";

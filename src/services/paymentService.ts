@@ -14,6 +14,7 @@ interface RecordPaymentInput {
   invoiceId: string;
   amount: number;
   paymentMethod: PaymentMethod;
+  operationId: string;
   referenceNumber?: string;
   notes?: string;
 }

@@ -18,7 +18,7 @@ type CreateInvoiceArgs =
 type IssueInvoiceArgs =
   Database["public"]["Functions"]["issue_invoice"]["Args"];
 type RecordPaymentArgs =
-  Database["public"]["Functions"]["record_invoice_payment"]["Args"];
+  Database["public"]["Functions"]["post_invoice_payment"]["Args"];
 
 const requiredString = (row: DatabaseRow, field: string): string =>
   typeof row[field] === "string" ? row[field] : "";
@@ -169,12 +169,13 @@ export const createSupabaseInvoiceRepository = (
   async recordPayment(command) {
     const args = {
       target_invoice_id: command.invoiceId,
+      operation_id_value: command.operationId,
       payment_amount: command.amount,
       payment_method_value: command.paymentMethod,
       reference_number_value: command.referenceNumber?.trim() || null,
       notes_value: command.notes?.trim() || null,
     } satisfies RecordPaymentArgs;
-    const { data, error } = await client.rpc("record_invoice_payment", args);
+    const { data, error } = await client.rpc("post_invoice_payment", args);
     if (error) throw error;
     return readRpcId(data, "Payment recording");
   },

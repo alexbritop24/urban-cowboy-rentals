@@ -17,6 +17,10 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const validateRentalRequestItemDrafts = (
   drafts: readonly RentalRequestItemDraft[]
 ): DomainValidationIssue[] => [
+  ...drafts.flatMap((draft, index): DomainValidationIssue[] =>
+    Date.parse(draft.endDate) === Date.parse(draft.startDate)
+      ? [{ code: "invalid_date_range", path: "items[" + index + "].rentalPeriod", message: "Return time must follow pickup." }]
+      : []),
   ...validateRentalRequestItems(
     rentalRequestDraftsToItems(drafts, "pending-rental-request")
   ),

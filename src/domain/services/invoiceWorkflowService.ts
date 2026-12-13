@@ -60,8 +60,9 @@ export const createInvoiceWorkflowService = (
     if (!command.paymentMethod.trim()) {
       throw new Error("Payment method is required.");
     }
-    const current = await requireInvoice(repository, command.invoiceId);
-    assertValidPaymentAmount(command.amount, current.invoice.balanceDue);
+    // The RPC checks replay identity before validating the locked balance.
+    // Re-checking a settled balance here would reject retries after lost responses.
+    assertIdentifier(command.operationId, "Payment operation ID");
     const paymentId = await repository.recordPayment(command);
     return {
       invoice: await requireInvoice(repository, command.invoiceId),

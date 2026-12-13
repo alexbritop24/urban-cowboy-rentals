@@ -84,11 +84,12 @@ const AdminLoginPage = () => {
 
               <form onSubmit={handleLogin} className="mt-8 space-y-5">
                 <div>
-                  <label className="mb-2 block text-sm font-black uppercase tracking-[0.12em] text-[#fff7ed]">
+                  <label htmlFor="admin-email" className="mb-2 block text-sm font-black uppercase tracking-[0.12em] text-[#fff7ed]">
                     Email
                   </label>
 
                   <input
+                    id="admin-email"
                     type="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
@@ -98,11 +99,12 @@ const AdminLoginPage = () => {
                 </div>
 
                 <div>
-                  <label className="mb-2 block text-sm font-black uppercase tracking-[0.12em] text-[#fff7ed]">
+                  <label htmlFor="admin-password" className="mb-2 block text-sm font-black uppercase tracking-[0.12em] text-[#fff7ed]">
                     Password
                   </label>
 
                   <input
+                    id="admin-password"
                     type="password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}

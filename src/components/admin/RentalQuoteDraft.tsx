@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { formatDocumentCurrency, formatDocumentDate } from "../../utils/documentPresentation";
+import { formatDocumentCurrency, formatDocumentDate, formatDocumentDateTime } from "../../utils/documentPresentation";
 
 interface RentalQuoteDraftProps {
   customerName: string;
@@ -10,8 +10,13 @@ interface RentalQuoteDraftProps {
   endDate: string | null;
   fulfillment: string | null;
   savedAmount: number | null;
+  basis: string | null;
+  editable: boolean;
   onSave: (amount: number | null) => Promise<boolean>;
 }
+
+const quoteDate = (date: string | null, fallback: string) =>
+  date?.includes("T") ? formatDocumentDateTime(date, fallback) : formatDocumentDate(date, fallback);
 
 const emailPattern = /^[^\s@,;?&#]+@[^\s@,;?&#]+$/;
 const actionClass = "rounded-lg border border-[#7c6238] px-3 py-2 text-sm font-semibold text-[#ffd98a] hover:bg-[#f4b000]/10 disabled:opacity-50";
@@ -24,6 +29,8 @@ const RentalQuoteDraft = ({
   endDate,
   fulfillment,
   savedAmount,
+  basis,
+  editable,
   onSave,
 }: RentalQuoteDraftProps) => {
   const [editedAmount, setEditedAmount] = useState<string | null>(null);
@@ -35,7 +42,8 @@ const RentalQuoteDraft = ({
   const amountText = amountInput.trim();
   const validAmount = !amountText || /^(?:\d{1,10}(?:\.\d{0,2})?|\.\d{1,2})$/.test(amountText);
   const amount = amountText ? Number(amountText) : null;
-  const canPreview = savedAmount !== null && validAmount && amount === savedAmount && !saving;
+  const locked = !editable || !basis || basis === "published" || basis === "item_review";
+  const canPreview = (basis === "published" || basis === "manual") && savedAmount !== null && savedAmount > 0 && validAmount && amount === savedAmount && !saving;
 
   const recipient = customerEmail?.trim() ?? "";
   const subject = `Urban Cowboy Rentals quote for ${equipment.replace(/\s+/g, " ").trim()}`;
@@ -45,9 +53,9 @@ const RentalQuoteDraft = ({
     "Thanks for your rental request. Here’s your quote from Urban Cowboy Rentals.",
     "",
     `Equipment: ${equipment}`,
-    `Rental dates: ${formatDocumentDate(startDate, "Start to be confirmed")} to ${formatDocumentDate(endDate, "Return to be confirmed")}`,
+    `Rental dates: ${quoteDate(startDate, "Start to be confirmed")} to ${quoteDate(endDate, "Return to be confirmed")}`,
     `Pickup or delivery: ${fulfillment || "To be confirmed"}`,
-    `Quoted amount: ${formatDocumentCurrency(savedAmount)} USD`,
+    `Equipment subtotal before applicable deposits, delivery and taxes: ${formatDocumentCurrency(savedAmount)} USD`,
     "",
     "Reply with any questions or to discuss next steps. Your rental is subject to confirmation.",
     "",
@@ -60,21 +68,22 @@ const RentalQuoteDraft = ({
   const saveAmount = async () => {
     setMessage("");
     setError("");
-    if (!validAmount) {
-      setError("Enter a dollar amount with up to two decimal places.");
+    if (locked) return;
+    if (!validAmount || (amount !== null && amount <= 0)) {
+      setError("Enter a positive dollar amount with up to two decimal places.");
       return;
     }
 
     setSaving(true);
     try {
       if (!(await onSave(amount))) {
-        setError("Could not save the quote amount. Try again.");
+        setError("Could not save. Refresh and check for an existing agreement or changed quote.");
         return;
       }
       setEditedAmount(null);
       setMessage(amount === null ? "Quote amount cleared." : "Quote amount saved.");
     } catch {
-      setError("Could not save the quote amount. Try again.");
+      setError("Could not save. Refresh and check for an existing agreement or changed quote.");
     } finally {
       setSaving(false);
     }
@@ -94,7 +103,10 @@ const RentalQuoteDraft = ({
   return (
     <section className="mt-6 rounded-2xl border border-[#514337] bg-[#1c1915] p-4 sm:p-5">
       <h3 className="text-lg font-bold text-[#fff7ed]">Prepare a quote</h3>
-      <p className="mt-1 text-sm text-[#d3c6b8]">Save an amount, review the quote, then send it from your email app.</p>
+      <p className="mt-1 text-sm text-[#d3c6b8]">{basis === "published" ? "Published price saved for this schedule. Review and send from your email app."
+        : basis === "item_review" ? "One or more items need individual pricing. Hold this quote for review."
+        : !basis ? "Historical request. Review the original documents and save the equipment schedule before a new quote."
+        : "Confirm the equipment subtotal and save it before sending from your email app."}</p>
 
       <form
         className="mt-4 flex flex-wrap items-end gap-2"
@@ -113,12 +125,12 @@ const RentalQuoteDraft = ({
               setError("");
               setMessage("");
             }}
-            disabled={saving}
+            disabled={saving || locked}
             placeholder="0.00"
             className="mt-1 block w-full max-w-48 rounded-lg border border-[#786655] bg-[#14120f] px-3 py-2 font-normal text-[#fff7ed]"
           />
         </label>
-        <button type="submit" disabled={saving || (validAmount && amount === savedAmount)} className={actionClass}>
+        <button type="submit" disabled={saving || locked || (validAmount && amount === savedAmount)} className={actionClass}>
           {saving ? "Saving…" : "Save amount"}
         </button>
       </form>

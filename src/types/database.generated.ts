@@ -777,6 +777,19 @@ export type Database = {
           },
         ];
       };
+      rental_activity: {
+        Row: {
+          id: string;
+          created_at: string;
+          rental_request_id: string;
+          event_type: string;
+          status: string;
+          channel: string;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
       rental_request_items: {
         Row: {
           id: string;
@@ -788,6 +801,7 @@ export type Database = {
           end_date: string;
           quantity: number;
           daily_rate: number;
+          published_total: number | null;
           serial_number: string | null;
           notes: string | null;
           created_at: string;
@@ -803,6 +817,7 @@ export type Database = {
           end_date: string;
           quantity?: number;
           daily_rate?: number;
+          published_total?: number | null;
           serial_number?: string | null;
           notes?: string | null;
           created_at?: string;
@@ -818,6 +833,7 @@ export type Database = {
           end_date?: string;
           quantity?: number;
           daily_rate?: number;
+          published_total?: number | null;
           serial_number?: string | null;
           notes?: string | null;
           created_at?: string;
@@ -879,6 +895,7 @@ export type Database = {
           internal_notes: string | null;
           priority: string;
           quote_amount: number | null;
+          pricing_basis: string | null;
           deposit_status: string;
           payment_status: string;
           delivery_status: string;
@@ -931,6 +948,7 @@ export type Database = {
           internal_notes?: string | null;
           priority?: string;
           quote_amount?: number | null;
+          pricing_basis?: string | null;
           deposit_status?: string;
           payment_status?: string;
           delivery_status?: string;
@@ -983,6 +1001,7 @@ export type Database = {
           internal_notes?: string | null;
           priority?: string;
           quote_amount?: number | null;
+          pricing_basis?: string | null;
           deposit_status?: string;
           payment_status?: string;
           delivery_status?: string;
@@ -1145,8 +1164,9 @@ export type Database = {
         };
         Returns: string;
       };
-      record_invoice_payment: {
+      post_invoice_payment: {
         Args: {
+          operation_id_value: string;
           target_invoice_id: string;
           payment_amount: number;
           payment_method_value: string;

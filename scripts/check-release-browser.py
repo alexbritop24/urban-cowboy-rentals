@@ -1,0 +1,237 @@
+"""Isolated browser checks. Requires Python Playwright and local Chromium."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+from urllib.parse import urlparse, unquote
+
+from playwright.sync_api import sync_playwright, expect
+
+ROOT = Path(__file__).resolve().parents[1]
+ITEM = "2024 Bobcat T550 Track Loader"
+API = "http://127.0.0.1:7999"
+WEB = "http://localhost:4180"
+BOOKING = WEB + "/book?equipment=bobcat-t550-skid-steer"
+ROW = {
+    "id": "10000000-0000-4000-a000-000000000002",
+    "full_name": "Morgan Reed", "email": "qa@example.test", "phone": "8015550100",
+    "equipment_requested": ITEM, "status": "new", "priority": "normal",
+    "quote_amount": 1200, "pricing_basis": "published", "payment_status": "unpaid",
+    "approval_status": "pending", "created_at": "2026-12-11T12:00:00Z",
+    "rental_start_date": "2027-05-02", "rental_end_date": "2027-05-09",
+    "customer_type": "individual", "availability_status": "pending_review",
+    "fulfillment_type": "Pickup", "source": "website", "contact": None,
+}
+
+
+def check(browser, dist, multi):
+    env = dict(os.environ, VITE_SUPABASE_URL=API, VITE_SUPABASE_ANON_KEY="synthetic-only",
+               VITE_N8N_AUTOMATION_WEBHOOK_URL="", VITE_N8N_RENTAL_REQUEST_WEBHOOK="",
+               VITE_ENABLE_MULTI_ITEM_RENTAL_REQUESTS=str(multi).lower())
+    subprocess.run([ROOT / "node_modules/.bin/vite", "build", "--outDir", dist],
+                   cwd=ROOT, env=env, check=True, stdout=subprocess.DEVNULL)
+    context = browser.new_context(viewport={"width": 375, "height": 840},
+                                  timezone_id="America/New_York", service_workers="block")
+    calls, errors = [], []
+
+    def intercept(route):
+        req = route.request
+        path = urlparse(req.url).path
+        if req.url.startswith(WEB + "/"):
+            file = (dist / path.lstrip("/")).resolve()
+            if file.is_relative_to(dist) and file.is_file():
+                route.fulfill(path=file)
+            else:
+                route.fulfill(path=dist / "index.html")
+            return
+        if not req.url.startswith(API + "/"):
+            route.abort()
+            return
+        cors = {"access-control-allow-origin": "*", "access-control-allow-headers": "*",
+                "access-control-allow-methods": "*"}
+        if req.method == "OPTIONS":
+            route.fulfill(status=204, headers=cors)
+            return
+        calls.append((req.method, path))
+        data, code = [], 200
+        if path.endswith("/get_rental_rates"):
+            data = [dict(equipment_id="bobcat-t550-skid-steer", equipment_name=ITEM,
+                         daily_rate=280, rates=[dict(label="1 Day", price=280), dict(label="1 Week", price=1200)])]
+        elif path.endswith("/get_rental_approval_checklist"):
+            keys = ("item_data_complete initial_availability driver_license driver_license_verification "
+                    "insurance insurance_verification card_authorization acceptance agreement_final "
+                    "payment_requirement final_availability").split()
+            data = dict(rentalRequestId=ROW["id"], approvalState="pending", paymentPolicy="invoice_paid",
+                        checks={k: dict(state="pass" if i<2 else "pending", reason="Synthetic check") for i,k in enumerate(keys)},
+                        actions=dict(canConfirmInitial=True,canApprove=False,canReverse=False),
+                        approvedBy=None,approvedAt=None,reversedBy=None,reversedAt=None,reversalNote=None,scheduleHash=None)
+        elif path.endswith("/confirm_request_contact"):
+            data = {"method": "spoke", "created_at": "2026-12-11T18:00:00Z"}
+        elif req.method == "PATCH" or path.endswith("/has_rental_request_conflict"):
+            data, code = {"message": "Synthetic failure"}, 500
+        elif path.endswith("/rental_requests") and req.method == "GET":
+            data = [ROW, {**ROW, "id": "10000000-0000-4000-a000-000000000003",
+                          "full_name": "Riley Brooks", "source": "phone", "quote_amount": None, "pricing_basis": "review"}]
+            data += [
+                dict(ROW, id="qa-"+str(index), full_name=name, status=status,
+                     approval_status="approved", equipment_requested=equipment,
+                     source="phone", payment_status="paid", fulfillment_type=method,
+                     pickup_date=start+"T16:00:00Z", return_date=end+"T22:00:00Z", quote_amount=quote)
+                for index, (name,status,equipment,method,start,end,quote) in enumerate([
+                    ("Canyon Ridge", "active_rental", "2025 Bobcat E35 Compact Excavator", "Delivery", "2027-04-28","2027-05-01",1120),
+                    ("Westfield Paving", "confirmed", "Wacker Neuson RD12 Roller", "Pickup", "2027-05-02","2027-05-05",540),
+                    ("Alta Gardens", "active_rental", "Electric Scissor Lift", "Pickup", "2027-04-30","2027-05-02",280),
+                    ("Summit Works", "scheduled_delivery", "2025 Lamar Telescopic Dump 9 Ton Trailer", "Delivery", "2027-05-03","2027-05-06",525),
+                    ("Cedar Creek", "pickup_scheduled", "Central Machinery Plate Compactor", "Pickup", "2027-05-04","2027-05-08",240),
+                ])
+            ]
+            if "agreement_items" in unquote(req.url):
+                keys = ["bobcat-t550-skid-steer","bobcat-t550-skid-steer","bobcat-e35r2-compact-excavator","wacker-rd12-roller","scissor-lift","lamar-telescopic-dump-9-ton","plate-compactor"]
+                for row,key in zip(data,keys):
+                    row["rental_agreements"]=[]
+                    row["rental_request_items"]=[dict(equipment_id=key,equipment_name=row["equipment_requested"],
+                        start_date=row.get("pickup_date","2027-05-02T14:00Z"),end_date=row.get("return_date","2027-05-09T14:00Z"),
+                        quantity=1,serial_number=("QA-123456" if "t550" in key else "QA-654321") if "bobcat" in key else None)]
+        elif path.endswith("/invoices"):
+            data = [dict(id="qa"+str(i),invoice_number="INV-2027-00010"+str(i),customer_name=name,
+                         balance_due=amount,amount_paid=paid,rental_requests={"is_test_data":False},status="partially_paid" if paid else "issued",
+                         currency="USD",due_at=date+"T16:00Z") for i,(name,date,amount,paid) in enumerate([
+                         ("Canyon Ridge","2027-04-28",720,400),("Summit Works","2027-05-03",525,0),("Cedar Creek","2027-05-05",140,100)])]
+        if isinstance(data,list):
+            cors["content-range"]="0-"+str(len(data)-1)+"/"+str(len(data)) if data else "*/0"
+            cors["access-control-expose-headers"]="content-range"
+        route.fulfill(json=data, status=code, headers=cors)
+
+    context.route("**/*", intercept)
+    context.route_web_socket("**/*", lambda ws: None)
+    page = context.new_page()
+    page.set_default_timeout(7000)
+    page.on("pageerror", lambda error: errors.append(error.name))
+    page.goto(BOOKING)
+    print("Checking", page.url, flush=True)
+    dates = page.locator("input[type=datetime-local]")
+    dates.nth(0).fill("2027-05-02T11:00")
+    dates.nth(1).fill("2027-05-09T11:00")
+    body = page.locator("body")
+    if multi:
+        expect(page.get_by_text("$1200.00", exact=True)).to_have_count(2)
+        dates.nth(1).fill("2027-05-08T11:00")
+        expect(body).not_to_contain_text("$1680.00")
+        expect(page.get_by_text("$1200.00", exact=True)).to_have_count(2)
+        dates.nth(1).fill("2027-05-04T11:00")
+        expect(page.get_by_text("$560.00", exact=True)).to_have_count(2)
+        page.get_by_text("+ Add equipment").first.click()
+        expect(dates).to_have_count(4)
+    else:
+        expect(body).to_contain_text("$1,200.00")
+        for field, value in [("fullName", "Synthetic QA"), ("email", "qa@example.test"), ("phone", "8015550100")]:
+            page.locator("[name=" + field + "]").fill(value)
+        page.locator("#rental-fulfillmentType").select_option(index=1)
+        page.locator("form input[type=checkbox]").last.check()
+        page.locator("button[type=submit]").last.click()
+        expect(body).to_contain_text("could not check availability")
+        assert ("POST", "/rest/v1/rental_requests") not in calls
+        # Match the synthetic session expiry to the fixed browser clock.
+        session = dict(expires_at=1810000000, access_token="local-only", refresh_token="synthetic",
+                       user={"id": "10000000-0000-4000-a000-000000000001",
+                             "app_metadata": {"role": "staff"}, "email": "qa@example.test"})
+        page.evaluate("s=>localStorage.setItem('urban-cowboy-admin-auth', JSON.stringify(s))", session)
+        page.clock.set_fixed_time("2027-05-02T17:00:00Z")
+        page.goto(WEB + "/admin")
+        print("Checking", page.url, flush=True)
+        expect(body).to_contain_text("Quote $1,200.00")
+        for width in [1440, 1024, 768, 375]:
+            page.set_viewport_size({"width": width, "height": 980})
+            assert page.evaluate("document.body.scrollWidth <= innerWidth")
+            assert page.locator(".uc-work").evaluate("(e)=>e.scrollWidth<=e.clientWidth")
+            if os.getenv("DESK_PREVIEW") and width in [1440,375]:
+                page.locator(".uc-equipment img").first.evaluate("(img)=>img.decode()")
+                page.screenshot(full_page=width==375,path=os.environ["DESK_PREVIEW"] + "/desk-"+str(width)+".png",animations="disabled")
+        page.get_by_role("button",name="Overdue 1").click()
+        expect(body).to_contain_text("Canyon Ridge")
+        expect(body).not_to_contain_text("Alta Gardens")
+        page.get_by_role("button",name="2027-05-02, 1 starts, 1 returns").click()
+        expect(body).to_contain_text("Alta Gardens")
+        expect(body).to_contain_text("Westfield Paving")
+        expect(body).not_to_contain_text("Canyon Ridge")
+        page.get_by_role("button",name="Next seven days").click()
+        expect(page.get_by_role("button",name="2027-05-09, 0 starts, 0 returns")).to_be_visible()
+        page.get_by_role("button",name="Today",exact=True).click()
+        page.get_by_label("Sort rentals").select_option("end")
+        expect(page.get_by_role("list",name="Rental requests").get_by_role("listitem").first).to_contain_text("Canyon Ridge")
+        page.get_by_label("Search requests").fill("Westfield")
+        expect(page.get_by_role("list",name="Rental requests").get_by_role("listitem")).to_have_count(1)
+        page.get_by_role("button",name="Clear filters").click()
+        page.get_by_label("Request status", exact=True).select_option("contact")
+        expect(body).to_contain_text("Morgan Reed")
+        expect(body).not_to_contain_text("Riley Brooks")
+        page.get_by_label("Request status", exact=True).select_option("price_review")
+        expect(body).to_contain_text("Riley Brooks")
+        expect(body).not_to_contain_text("Morgan Reed")
+        page.goto(WEB + "/admin?request=" + ROW["id"])
+        print("Checking", page.url, flush=True)
+        status = page.get_by_label("Update rental status")
+        expect(status).to_be_visible()
+        expect(body).to_contain_text("Review the price, send the quote once")
+        if os.getenv("DESK_PREVIEW"):
+            page.set_viewport_size({"width":1440,"height":970})
+            page.screenshot(path=os.environ["DESK_PREVIEW"]+"/guide-1440.png",animations="disabled")
+            page.set_viewport_size({"width":375,"height":970})
+        page.get_by_role("button",name="6. Handoff & return").click()
+        expect(status).to_be_focused()
+        page.get_by_role("button",name="2. Quote").click()
+        expect(page.locator("#rental-quote")).to_be_focused()
+        expect(status.locator("option[value=completed]")).to_have_count(0)
+        expect(page.get_by_role("button", name="Save amount")).to_be_disabled()
+        expect(body).not_to_contain_text("Mark Paid")
+        page.once("dialog", lambda dialog: dialog.accept())
+        page.get_by_role("button", name="I spoke with the customer").click()
+        expect(body).to_contain_text("Staff recorded a conversation")
+        status.select_option("quote_sent")
+        expect(body).to_contain_text("Change not confirmed")
+        expect(status).to_have_value("new")
+        assert ("POST", "/rest/v1/automation_logs") not in calls
+        page.goto(WEB + "/admin?view=pricing")
+        page.get_by_text("Preview prices before publishing").click()
+        expect(body).to_contain_text("$560.00")
+        page.get_by_label("1 Day (USD)").fill("300")
+        expect(body).to_contain_text("$600.00")
+        assert ("POST", "/rest/v1/rpc/save_rental_rates") not in calls
+        assert page.evaluate("document.body.scrollWidth <= innerWidth")
+        for view in ["fleet","balances"]:
+            page.goto(WEB + "/admin?view="+view)
+            expect(page.locator(".uc-brand img")).to_be_visible()
+            if view=="fleet":
+                expect(body).to_contain_text("Overlap")
+                expect(body).to_contain_text("Late")
+            else:
+                expect(body).to_contain_text("$1,385.00")
+            for width in [1440,375]:
+                page.set_viewport_size({"width":width,"height":970})
+                assert page.locator(".uc-work").evaluate("(e)=>e.scrollWidth<=e.clientWidth")
+                if os.getenv("DESK_PREVIEW"):
+                    page.screenshot(path=os.environ["DESK_PREVIEW"]+"/"+view+"-"+str(width)+".png",animations="disabled")
+            if view=="fleet":
+                page.get_by_label("Find equipment").fill("T550")
+                page.get_by_role("button",name="2024 Bobcat T550 Track Loader 2027-05-02 Overlap").click()
+                expect(body).to_contain_text("Morgan Reed")
+                expect(body).not_to_contain_text("Scissor Lift")
+            else:
+                page.get_by_role("button",name="Past due · 1").click()
+                expect(body).not_to_contain_text("Cedar Creek")
+                expect(page.locator(".op-invoice")).to_have_attribute("href","/invoice/qa0")
+        page.goto(WEB + "/unknown-page")
+        print("Checking", page.url, flush=True)
+        expect(page.get_by_role("link", name="Browse equipment")).to_be_visible()
+    assert page.evaluate("document.body.scrollWidth <= innerWidth")
+    assert not errors, errors
+    context.close()
+    print("PASS", "multi-item" if multi else "single-item and staff")
+
+
+if __name__ == "__main__":
+    with sync_playwright() as playwright, tempfile.TemporaryDirectory() as temp:
+        chromium = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
+        for enabled in (False, True):
+            check(chromium, Path(temp) / str(enabled), enabled)
+        chromium.close()

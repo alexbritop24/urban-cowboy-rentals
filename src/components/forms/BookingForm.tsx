@@ -1,3 +1,6 @@
+import { useRentalPrices } from "../../hooks/useRentalPrices";
+import { publishedPrice } from "../../domain/pricing/publishedRates";
+import { formatDocumentCurrency } from "../../utils/documentPresentation";
 import RentalRate from "../equipment/RentalRate";
 import { CalendarDays, ChevronDown, Package, UserRound } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
@@ -95,6 +98,15 @@ export const RentalRequestForm = ({ onCreated }: { onCreated?: (id: string) => P
 
   const pickupDateIso = useMemo(() => mountainBookingDateTimeToIso(formData.pickupDate), [formData.pickupDate]);
   const returnDateIso = useMemo(() => mountainBookingDateTimeToIso(formData.returnDate), [formData.returnDate]);
+  const rates = useRentalPrices();
+  const estimate = publishedPrice({
+    rates: rates.rows.find(row => row.equipment_id === selectedEquipment?.id)?.rates,
+    startDate: pickupDateIso ?? "", endDate: returnDateIso ?? "", quantity: 1,
+  });
+  const estimateLabel = rates.loading ? "Loading rates…"
+    : rates.error ? "Rates unavailable. Ask us for a quote."
+    : estimate === null ? "Duration needs staff pricing review"
+    : "Equipment estimate " + formatDocumentCurrency(estimate.total) + " · " + estimate.basis;
   const rentalDuration = calculateRentalDuration(pickupDateIso, returnDateIso);
 
   const checkAvailabilityConflict = async (
@@ -110,11 +122,10 @@ export const RentalRequestForm = ({ onCreated }: { onCreated?: (id: string) => P
       });
 
     if (error) {
-      console.error("AVAILABILITY CHECK ERROR:", error);
-      return false;
+      return null;
     }
 
-    return Boolean(data);
+    return typeof data === "boolean" ? data : null;
   };
 
   const handleChange = (
@@ -186,6 +197,11 @@ export const RentalRequestForm = ({ onCreated }: { onCreated?: (id: string) => P
         pickupDateIso,
         returnDateIso
       );
+
+      if (hasConflict === null) {
+        setBookingError("We could not check availability. Your details are still here. Please retry or call us.");
+        return;
+      }
 
       if (hasConflict) {
         setBookingError(
@@ -320,9 +336,11 @@ export const RentalRequestForm = ({ onCreated }: { onCreated?: (id: string) => P
           {selectedEquipment && (
             <div aria-live="polite" className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl bg-[#fff0c9] px-4 py-3 text-sm">
               <p className="font-semibold">
-                Starting rate <strong className="ml-1 text-lg"><RentalRate equipmentId={selectedEquipment.id} /></strong>
+                {pickupDateIso && returnDateIso
+                  ? estimateLabel
+                  : <>Starting rate <strong className="ml-1 text-lg"><RentalRate equipmentId={selectedEquipment.id} /></strong></>}
               </p>
-              <p className="text-[#51432d]">We’ll confirm the final price and availability after review.</p>
+              <p className="text-[#51432d]">We apply the lowest listed combination for your time. Your return time stays the same. We’ll confirm availability and the final price.</p>
             </div>
           )}
         </section>

@@ -78,6 +78,7 @@ export interface RecordInvoicePaymentCommand {
   invoiceId: string;
   amount: number;
   paymentMethod: string;
+  operationId: string;
   referenceNumber?: string;
   notes?: string;
 }

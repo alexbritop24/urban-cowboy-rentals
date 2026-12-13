@@ -1,3 +1,9 @@
+import { OperatorTools, RentalGuide } from "../components/admin/OperatorTools";
+import type { RentalApprovalChecklist as Checklist } from "../domain/models/rentalApproval";
+import RequestContact from "../components/admin/RequestContact";
+import { needsContact, type Contact } from "../utils/requestContact";
+import PaymentLinkEditor from "../components/admin/PaymentLinkEditor";
+import { nextRentalStates } from "../domain/services/rentalTransitions";
 import EquipmentPricing from "../components/admin/EquipmentPricing";
 import CustomerDirectory from "../components/admin/CustomerDirectory";
 import { operationalDashboardRecords } from "../utils/dashboardRecords";
@@ -12,7 +18,8 @@ import { RentalRequestForm } from "../components/forms/BookingForm";
 import RentalApprovalChecklist from "../components/approval/RentalApprovalChecklist";
 import RentalDocumentWorkflowSection from "../components/documents/RentalDocumentWorkflowSection";
 import { rentalDateRangesOverlapInclusive } from "../domain/availability/rentalAvailability";
-import MainLayout from "../components/layout/MainLayout";
+import { DeskNavigation, DeskOverview } from "../components/admin/RentalDesk";
+import { schedule } from "../utils/rentalDesk";
 import SEO from "../components/seo/SEO";
 import PageTransition from "../components/ui/PageTransition";
 import { supabase } from "../lib/supabase";
@@ -48,10 +55,12 @@ interface RentalRequest {
   agreement_accepted: boolean;
   status: string;
   source: string;
+  contact?: Contact | null;
   assigned_to: string | null;
   internal_notes: string | null;
   priority: string | null;
   quote_amount: number | null;
+  pricing_basis: string | null;
   deposit_status: string | null;
   payment_status: string | null;
   delivery_status: string | null;
@@ -81,14 +90,6 @@ const statusOptions = [
 
 const priorityOptions = ["low", "normal", "high", "urgent"];
 
-const depositStatusOptions = [
-  "not_required",
-  "required",
-  "sent",
-  "paid",
-  "refunded",
-];
-
 const paymentStatusOptions = [
   "unpaid",
   "payment_link_sent",
@@ -112,8 +113,6 @@ const queueControlClass = "min-w-0 rounded-lg border border-[#514337] bg-[#1c191
 
 const formatLabel = (value: string) => value.replaceAll("_", " ");
 
-const automationWebhookUrl = import.meta.env.VITE_N8N_AUTOMATION_WEBHOOK_URL;
-
 type RequestLoadState = "loading" | "ready" | "error";
 
 const requestLoadErrorMessage =
@@ -125,7 +124,7 @@ const AdminDashboardPage = () => {
   const requestedId = searchParams.get("request");
   const isCreating = requestedId === "new";
   const view = searchParams.get("view");
-  const workspaceHeading = useRef<HTMLHeadingElement>(null);
+  const workspaceHeading = useRef<HTMLDivElement>(null);
   const previousRequestedId = useRef(requestedId);
 
   useEffect(() => {
@@ -134,6 +133,7 @@ const AdminDashboardPage = () => {
     workspaceHeading.current?.focus();
   }, [requestedId]);
 
+  const [guide,setGuide]=useState<Checklist|null>(null);
   const [requests, setRequests] = useState<RentalRequest[]>([]);
   const [requestLoadState, setRequestLoadState] =
     useState<RequestLoadState>("loading");
@@ -159,6 +159,15 @@ const AdminDashboardPage = () => {
    return () => clearTimeout(timer);
     }, [adminNotice]);
 
+  const [listWarning,setListWarning] = useState("");
+  const queueHeading = useRef<HTMLHeadingElement>(null);
+  const [now, setNow] = useState(Date.now);
+  const [offset, setOffset] = useState(0);
+  const [sort, setSort] = useState("recent");
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [paymentFilter, setPaymentFilter] = useState("all");
@@ -180,12 +189,19 @@ const AdminDashboardPage = () => {
   if (!requestLoaderRef.current) {
     requestLoaderRef.current = createAdminRequestLoader<RentalRequest[]>(
       async () => {
-        const { data, error } = await supabase
+        const { data, error, count } = await supabase
           .from("rental_requests")
-          .select("*")
+          .select("*,contact:rental_contact_confirmations(method,created_at)", {count:"exact"})
           .order("created_at", { ascending: false });
 
-        if (error) throw error;
+        if (error) {
+          // A missing relationship during a rollout must never hide the queue.
+          const fallback = await supabase.from("rental_requests").select("*").order("created_at", { ascending: false });
+          if (fallback.error) throw fallback.error;
+          setListWarning("Contact history unavailable. Check Sent mail before following up. Totals cover loaded records only.");
+          return fallback.data || [];
+        }
+        setListWarning(count !== null && count > (data?.length ?? 0) ? "Some records were omitted. Schedule and counts cover only loaded rentals." : "");
         return data || [];
       },
       {
@@ -301,8 +317,18 @@ const AdminDashboardPage = () => {
           .toLowerCase()
           .includes(normalizedSearchTerm);
 
+      const period = schedule(request, now);
       const matchesStatus =
-        statusFilter === "all" || (request.status || "new") === statusFilter;
+        (statusFilter === "starts" && period.starts) ||
+        (statusFilter === "out" && period.out) ||
+        (statusFilter === "returns" && period.returns) ||
+        (statusFilter === "late" && period.late) ||
+        (statusFilter.startsWith("day:") && ((period.booked && period.start===statusFilter.slice(4)) ||
+          ((period.booked || period.out) && period.end===statusFilter.slice(4)))) ||
+        statusFilter === "all" || (request.status || "new") === statusFilter ||
+        (statusFilter === "contact" && needsContact(request)) ||
+        (statusFilter === "price_review" && request.status === "new" &&
+          (!request.quote_amount || !["manual", "published"].includes(request.pricing_basis ?? "")));
 
       const matchesPayment =
         paymentFilter === "all" ||
@@ -313,69 +339,24 @@ const AdminDashboardPage = () => {
         (request.priority || "normal") === priorityFilter;
 
       return matchesSearch && matchesStatus && matchesPayment && matchesPriority;
+    }).sort((a,b) => {
+      if (sort === "customer") return (a.business_name || a.full_name || "").localeCompare(b.business_name || b.full_name || "");
+      if (sort === "recent") return 0;
+      const key = sort === "start" ? "start" : "end";
+      return (schedule(a,now)[key] || "zz").localeCompare(schedule(b,now)[key] || "zz");
     });
-  }, [operationalRequests, searchTerm, statusFilter, paymentFilter, priorityFilter]);
+  }, [operationalRequests, searchTerm, statusFilter, paymentFilter, priorityFilter, now, sort]);
 
-  const newRequestCount = operationalRequests.filter((item) => (item.status || "new") === "new").length;
-
-  const createAutomationLog = async (
-  request: RentalRequest,
-  eventType: string,
-  message: string,
-  channel = "email"
-) => {
-  const { error } = await supabase.from("automation_logs").insert({
-    rental_request_id: request.id,
-    event_type: eventType,
-    channel,
-    status: "success",
-    message,
-  });
-
-  if (error) {
-    console.error("CREATE AUTOMATION LOG ERROR:", error);
-    setAdminNotice(
-      "The request was updated, but the automation log could not be created."
-    );
-    return;
-  }
-
-  if (!automationWebhookUrl) {
-    console.warn("Missing VITE_N8N_AUTOMATION_WEBHOOK_URL.");
-    return;
-  }
-
-  try {
-    await fetch(automationWebhookUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        rental_request_id: request.id,
-        event_type: eventType,
-        channel,
-        message,
-        customer_name: request.full_name,
-        customer_email: request.email,
-        customer_phone: request.phone,
-        equipment_requested: request.equipment_requested,
-        rental_start_date: request.rental_start_date,
-        rental_end_date: request.rental_end_date,
-        rental_duration: request.rental_duration,
-        fulfillment_type: request.fulfillment_type,
-        project_type: request.project_type,
-        quote_amount: request.quote_amount,
-        payment_status: request.payment_status,
-        deposit_status: request.deposit_status,
-        delivery_status: request.delivery_status,
-        payment_link: request.payment_link,
-      }),
-    });
-  } catch (webhookError) {
-    console.error("N8N WEBHOOK ERROR:", webhookError);
-  }
-};
+  const choose = (key: string) => {
+    setSearchTerm("");
+    setPriorityFilter("all");
+    setPaymentFilter("all");
+    setStatusFilter(key === statusFilter ? "all" : key);
+    if (key !== "all" && window.matchMedia("(max-width: 680px)").matches) {
+      queueHeading.current?.focus();
+    }
+    setSort(["out","returns","late"].includes(key) ? "end" : "recent");
+  };
 
 const hasDateConflict = (
   currentRequestId: string,
@@ -477,12 +458,13 @@ const hasDateConflict = (
 }   
     setUpdatingId(requestId);
 
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from("rental_requests")
       .update({ [field]: value })
-      .eq("id", requestId);
+      .eq("id", requestId)
+      .select("id").single();
 
-    if (error) {
+    if (error || !data) {
       console.error("UPDATE REQUEST ERROR:", error);
       setAdminNotice("Could not update request.");
       setUpdatingId(null);
@@ -498,57 +480,43 @@ const hasDateConflict = (
     setUpdatingId(null);
   };
 
-  const updateRequestFields = async (
-  requestId: string,
-  updates: Partial<RentalRequest>
-) => {
-  setUpdatingId(requestId);
-
-  const currentRequest = getRequestById(requestId);
-
-  const { error } = await supabase
-    .from("rental_requests")
-    .update(updates)
-    .eq("id", requestId);
-
-  if (error) {
-    console.error("UPDATE REQUEST FIELDS ERROR:", error);
-    setAdminNotice("Could not update request.");
-    setUpdatingId(null);
-    return null;
-  }
-
-  const updatedRequest = currentRequest
-    ? { ...currentRequest, ...updates }
-    : null;
-
-  setRequests((prev) =>
-    prev.map((request) =>
-      request.id === requestId ? { ...request, ...updates } : request
-    )
-  );
-
-  setUpdatingId(null);
-
-  return updatedRequest;
-  };
-
-  const getRequestById = (requestId: string) => {
-    return requests.find((request) => request.id === requestId) || null;
+  const changeStatus = async (current: RentalRequest, status: string) => {
+    if (updatingId || current.status === status) return;
+    setUpdatingId(current.id);
+    try {
+      const { data, error } = await supabase.from("rental_requests")
+        .update({ status }).eq("id", current.id).eq("status", current.status)
+        .eq("approval_status", current.approval_status).select("status").single();
+      if (error || data?.status !== status) {
+        setAdminNotice("Change not confirmed. Refresh and check approval before continuing.");
+        return;
+      }
+      setRequests(items => items.map(item => item.id === current.id ? { ...item, status } : item));
+      setAdminNotice("Status saved. No customer message was sent. Follow up manually.");
+    } catch {
+      setAdminNotice("Could not confirm the save. Refresh before retrying.");
+    } finally {
+      setUpdatingId(null);
+    }
   };
 
   const saveQuoteAmount = async (requestId: string, amount: number | null) => {
-    const { data, error } = await supabase
+    const current = requests.find(item => item.id === requestId);
+    if (!current) return false;
+    const update = supabase
       .from("rental_requests")
       .update({ quote_amount: amount })
-      .eq("id", requestId)
-      .select("quote_amount")
+      .eq("id", requestId).eq("status", "new");
+    const { data, error } = await (current.quote_amount === null
+      ? update.is("quote_amount", null)
+      : update.eq("quote_amount", current.quote_amount))
+      .select("quote_amount, pricing_basis")
       .single();
 
     if (error || !data) return false;
 
     setRequests((current) => current.map((item) =>
-      item.id === requestId ? { ...item, quote_amount: data.quote_amount } : item
+      item.id === requestId ? { ...item, quote_amount: data.quote_amount, pricing_basis: data.pricing_basis } : item
     ));
     return true;
   };
@@ -581,70 +549,6 @@ const hasDateConflict = (
 
       setSavingNoteId(null);
     }, 800);
-  };
-
-  const handleCopyPaymentLink = async (paymentLink: string | null) => {
-    if (!paymentLink) return;
-
-    try {
-      await navigator.clipboard.writeText(paymentLink);
-      setAdminNotice("Payment link copied.");
-    } catch (error) {
-      console.error("COPY PAYMENT LINK ERROR:", error);
-      setAdminNotice("Could not copy payment link.");
-    }
-  };
-
-  const handlePaymentLinkChange = async (
-    requestId: string,
-    paymentLink: string
-  ) => {
-    const trimmedPaymentLink = paymentLink.trim();
-    const currentRequest = getRequestById(requestId);
-
-    if (!currentRequest) return;
-
-    const updatedRequest = await updateRequestFields(requestId, {
-      payment_link: paymentLink,
-      payment_status: trimmedPaymentLink ? "payment_link_sent" : "unpaid",
-    });
-
-    if (updatedRequest && trimmedPaymentLink) {
-      await createAutomationLog(
-        updatedRequest,
-        "payment_link_sent",
-        `Payment link sent to ${updatedRequest.full_name} for ${updatedRequest.equipment_requested}.`
-      );
-    }
-  };
-
-  const handleMarkQuoteSent = async (requestId: string) => {
-    const updatedRequest = await updateRequestFields(requestId, {
-      status: "quote_sent",
-    });
-
-    if (updatedRequest) {
-      await createAutomationLog(
-        updatedRequest,
-        "quote_sent",
-        `Quote sent to ${updatedRequest.full_name} for ${updatedRequest.equipment_requested}.`
-      );
-    }
-  };
-
-  const handleMarkPaid = async (requestId: string) => {
-    const updatedRequest = await updateRequestFields(requestId, {
-      payment_status: "paid",
-      deposit_status: "paid",
-    });
-
-    if (updatedRequest) {
-      await createAutomationLog(
-        updatedRequest,
-        "payment_paid",
-        `Payment marked as paid for ${updatedRequest.full_name}: ${updatedRequest.equipment_requested}.`
-      );
-    }
   };
 
   const handleCreateRentalAgreement = async (request: RentalRequest) => {
@@ -687,38 +591,18 @@ const hasDateConflict = (
         description="Internal rental request dashboard for Urban Cowboy Rentals."
       />
 
-      <MainLayout showNavbar={false} showFooter={false}>
-        <section className="px-4 py-8 sm:px-6 sm:py-12">
-          <div className="mx-auto max-w-6xl">
-            <header className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-4 border-b border-[#40362c] pb-5">
-              <div>
-                <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#f4b000]">
-                  Urban Cowboy Rentals · Staff workspace
-                </p>
-                <h1 ref={workspaceHeading} tabIndex={-1} className="mt-2 text-3xl font-bold tracking-tight text-[#fff7ed] outline-none sm:text-4xl">
-                  {isCreating ? "New rental request" : requestedId ? "Rental request" : "Rentals"}
-                </h1>
-                {!requestedId && (
-                  <p className="mt-2 text-sm text-[#d3c6b8]">Review incoming requests and open one to see the rental details.</p>
-                )}
-              </div>
-
-              <button
-                type="button"
-                onClick={handleLogout}
-                disabled={isLoggingOut}
-                className="rounded-lg border border-[#514337] px-4 py-2 text-sm font-semibold text-[#fff7ed] hover:bg-white/10 disabled:opacity-60"
-              >
-                {isLoggingOut ? "Signing out…" : "Sign out"}
-              </button>
-            </header>
-
-            <nav aria-label="Staff workspace" className="mt-5 flex flex-wrap gap-3 text-sm font-semibold text-[#ffd98a]">
-              <Link to="/admin" className="rounded-lg border border-[#514337] px-4 py-2">Rentals</Link>
-              <Link to="/admin?view=customers" className="rounded-lg border border-[#514337] px-4 py-2">Customers</Link>
-              <Link to="/admin?view=pricing" className="rounded-lg border border-[#514337] px-4 py-2">Equipment and pricing</Link>
-            </nav>
-            {view === "pricing" ? <EquipmentPricing /> : view === "customers" ? (
+      <div className="uc-shell">
+        <DeskNavigation view={view} logout={handleLogout} busy={isLoggingOut}/>
+        <main className="uc-work">
+          <div className="mx-auto max-w-[1440px]">
+            <div ref={workspaceHeading} tabIndex={-1} className="outline-none">
+              {requestedId && <h1 className="text-2xl font-bold">{isCreating?"New rental request":"Rental details"}</h1>}
+              {listWarning && <p role="alert" className="mb-4 rounded-md bg-amber-950 p-3 text-amber-100">{listWarning}</p>}
+              {!requestedId && !view && requestLoadState==="ready" &&
+                <DeskOverview requests={operationalRequests} now={now} filter={statusFilter} choose={choose}
+                  offset={offset} move={n=>{setOffset(n); if(statusFilter.startsWith("day:")) setStatusFilter("all");}}/>}
+            </div>
+            {view === "fleet" || view === "balances" ? <OperatorTools view={view} now={now}/> : view === "pricing" ? <EquipmentPricing /> : view === "customers" ? (
               requestLoadState === "loading" ? <p role="status" className="mt-5 text-[#fff7ed]">Loading customers…</p> : requestLoadError ? <div role="alert" className="mt-5 text-[#fff7ed]">{requestLoadError}<button className="ml-3 underline" onClick={() => void fetchRequests()}>Retry</button></div> : <CustomerDirectory requests={operationalRequests} onChanged={() => void fetchRequests()} />
             ) : <>
             {requestedId && (
@@ -735,7 +619,7 @@ const hasDateConflict = (
                 }} />
               </div>
             ) : (
-            <div className="mt-4 rounded-2xl border border-[#40362c] bg-[#14120f] p-4 sm:p-6">
+            <div className={requestedId ? "mt-4 rounded-2xl border border-[#40362c] bg-[#14120f] p-4 sm:p-6" : "uc-queue"}>
               {adminNotice && (
                 <div role="status" className="mb-5 rounded-xl border border-yellow-500/25 bg-yellow-500/10 px-4 py-3 text-sm text-[#fff7ed]">
                   {adminNotice}
@@ -743,40 +627,28 @@ const hasDateConflict = (
               )}
               {!requestedId && (
                 <div className="mb-5 space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <h2 className="text-xl font-bold text-[#fff7ed]">Request queue</h2>
-                      {requestLoadState === "ready" && (
-                        <p className="mt-1 text-sm text-[#d3c6b8]">
-                          Showing {filteredRequests.length} of {operationalRequests.length} requests
-                        </p>
-                      )}
-                    </div>
-                    <Link to="/admin?request=new" className="rounded-lg bg-[#f4b000] px-4 py-2 text-sm font-semibold text-[#201b14] hover:bg-[#ffd06b]">
-                      New rental request
-                    </Link>
-                    {requestLoadState === "ready" && (
-                      <button
-                        type="button"
-                        aria-pressed={statusFilter === "new"}
-                        onClick={() => setStatusFilter(statusFilter === "new" ? "all" : "new")}
-                        className="rounded-lg border border-[#7c6238] px-3 py-2 text-sm font-semibold text-[#ffd98a] hover:bg-[#f4b000]/10 aria-pressed:bg-[#f4b000]/15"
-                      >
-                        New requests · {newRequestCount}
-                      </button>
-                    )}
+                  <div className="uc-bar">
+                    <h2 ref={queueHeading} tabIndex={-1}>Rentals <span aria-live="polite">{filteredRequests.length} of {operationalRequests.length}</span></h2>
+                    <button onClick={()=>choose("all")}>Clear filters</button>
                   </div>
-                  <div className="grid grid-cols-2 gap-2 xl:grid-cols-[minmax(0,1fr)_auto_auto_auto_auto]">
+                  <div className="uc-controls">
                     <input
                       type="search"
                       aria-label="Search requests"
                       value={searchTerm}
                       onChange={(e) => setSearchTerm(e.target.value)}
-                      placeholder="Search customer, company, or equipment"
-                      className={`col-span-2 xl:col-span-1 ${queueControlClass}`}
+                      placeholder="Search customers or equipment"
+                      className={queueControlClass}
                     />
                     <select aria-label="Request status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={queueControlClass}>
                       <option value="all">All statuses</option>
+                      {statusFilter.startsWith("day:") && <option value={statusFilter}>{statusFilter.slice(4)}</option>}
+                      <option value="starts">Starting today</option>
+                      <option value="returns">Due today</option>
+                      <option value="out">On rent</option>
+                      <option value="late">Overdue</option>
+                      <option value="contact">Check customer contact ({operationalRequests.filter(needsContact).length})</option>
+                      <option value="price_review">Needs price review</option>
                       {statusOptions.map((status) => <option key={status} value={status}>{formatLabel(status)}</option>)}
                     </select>
                     <select aria-label="Payment status" value={paymentFilter} onChange={(e) => setPaymentFilter(e.target.value)} className={queueControlClass}>
@@ -786,6 +658,12 @@ const hasDateConflict = (
                     <select aria-label="Priority" value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)} className={queueControlClass}>
                       <option value="all">All priorities</option>
                       {priorityOptions.map((priority) => <option key={priority} value={priority}>{priority}</option>)}
+                    </select>
+                    <select aria-label="Sort rentals" value={sort} onChange={e=>setSort(e.target.value)} className={queueControlClass}>
+                      <option value="recent">Newest first</option>
+                      <option value="start">Start date</option>
+                      <option value="end">Return date</option>
+                      <option value="customer">Customer</option>
                     </select>
                     <button
                       type="button"
@@ -841,6 +719,7 @@ const hasDateConflict = (
                 </div>
               ) : request ? (
                     <article key={request.id} aria-label="Request details">
+                      <RentalGuide request={request} check={guide}/>
                       <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
                         <div>
                           <div className="flex flex-wrap items-center gap-2">
@@ -882,78 +761,23 @@ const hasDateConflict = (
                           </div>
 
                           <select
-                            aria-label="Update rental status"
+                            id="rental-status" aria-label="Update rental status"
                             value={request.status || "new"}
                             disabled={updatingId === request.id}
-                            onChange={async (e) => {
-
-                            const newStatus = e.target.value;
-
-                            await updateRequestField(request.id, "status", newStatus);
-
-                             if (newStatus === "completed") {
-
-                              await createAutomationLog(
-
-                              { ...request, status: "completed" },
-
-                                "rental_completed",
-
-                                `Rental completed for ${request.full_name}: ${request.equipment_requested}.`
-
-                               );
-
-                               }
-
-                                if (newStatus === "return_due") {
-                                 await createAutomationLog(
-                                { ...request, status: "return_due" },
-                                       "return_reminder",
-                             `Return reminder sent for ${request.full_name}: ${request.equipment_requested}.`
-                                 );
-                                 }
-
-                            if (newStatus === "pickup_scheduled") {
-                             await createAutomationLog(
-                            { ...request, status: "pickup_scheduled" },
-                                      "pickup_scheduled",
-                            `Pickup scheduled for ${request.full_name}: ${request.equipment_requested}.`
-                              );
-                            }
-                            if (newStatus === "active_rental") {
-                             await createAutomationLog(
-                            { ...request, status: "active_rental" },
-                                  "active_rental",
-                             `Rental activated for ${request.full_name}: ${request.equipment_requested}.`
-                                       );
-                               }
-
-                               if (newStatus === "cancelled") {
-                                 await createAutomationLog(
-                                { ...request, status: "cancelled" },
-                                 "booking_cancelled",
-                                 `Booking cancelled for ${request.full_name}: ${request.equipment_requested}.`
-                                         );
-                                   }
-                                }}
-
-
-
-
+                            onChange={(e) => void changeStatus(request, e.target.value)}
                             className="rounded-2xl border border-yellow-500/10 bg-black/40 px-5 py-4 text-sm font-black uppercase tracking-[0.08em] text-[#fff7ed] outline-none transition focus:border-yellow-500/40 disabled:opacity-50"
                           >
-                            {statusOptions
-                              .filter(
-                                (status) =>
-                                  status !== "cancelled" ||
-                                  request.approval_status !== "approved"
-                              )
+                            {nextRentalStates(request.status, request.approval_status, Number(request.quote_amount) > 0 && ["published", "manual"].includes(request.pricing_basis ?? ""))
                               .map((status) => (
                                 <option key={status} value={status}>
                                   {formatLabel(status)}
                                 </option>
                               ))}
                           </select>
+                          <p className="max-w-sm text-sm text-[#d3c6b8]">
+                            {request.approval_status !== "approved" && "Formal approval is required for release. "}
+                            Status changes record activity only. Contact the customer separately.
+                          </p>
                         </div>
                       </div>
 
@@ -1038,18 +862,28 @@ const hasDateConflict = (
                         </div>
                       )}
 
+                      {(request.contact || needsContact(request)) && <RequestContact
+                        key={"contact-" + request.id} id={request.id} contact={request.contact}
+                        onConfirmed={contact => setRequests(items => items.map(item =>
+                          item.id === request.id ? { ...item, contact } : item))}
+                      />}
+                      <div id="rental-quote" tabIndex={-1}>
                       <RentalQuoteDraft
                         customerName={request.full_name}
                         customerEmail={request.email}
                         equipment={request.equipment_requested}
-                        startDate={request.rental_start_date}
-                        endDate={request.rental_end_date}
+                        startDate={request.pickup_date ?? request.rental_start_date}
+                        endDate={request.return_date ?? request.rental_end_date}
                         fulfillment={request.fulfillment_type}
+                        key={request.id}
                         savedAmount={request.quote_amount ?? null}
+                        basis={request.pricing_basis}
+                        editable={request.status === "new"}
                         onSave={(amount) => saveQuoteAmount(request.id, amount)}
                       />
 
-                      <div className="mt-6">
+                      </div>
+                      <div className="mt-6" id="rental-documents" tabIndex={-1}>
                         <RentalDocumentWorkflowSection
                           rentalRequestId={request.id}
                           lifecycleRevision={request.approval_status}
@@ -1071,8 +905,9 @@ const hasDateConflict = (
                         />
                       </div>
 
-                      <div className="mt-6">
+                      <div className="mt-6" id="rental-approval" tabIndex={-1}>
                         <RentalApprovalChecklist
+                          onChecklist={setGuide}
                           rentalRequestId={request.id}
                           onStateChange={() => void fetchRequests()}
                         />
@@ -1084,31 +919,15 @@ const hasDateConflict = (
                             Internal Operations
                           </p>
 
-                          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
-                            <button
-                              type="button"
-                              disabled={updatingId === request.id}
-                              onClick={() => handleMarkQuoteSent(request.id)}
-                              className="rounded-full border border-yellow-500/20 bg-black/30 px-4 py-2 text-xs font-black uppercase tracking-[0.08em] text-[#fff7ed] transition hover:border-yellow-500/50 disabled:opacity-50"
-                            >
-                              Mark Quote Sent
-                            </button>
-
-                            <button
-                              type="button"
-                              disabled={updatingId === request.id}
-                              onClick={() => handleMarkPaid(request.id)}
-                              className="rounded-full border border-blue-500/20 bg-blue-500/10 px-4 py-2 text-xs font-black uppercase tracking-[0.08em] text-blue-300 transition hover:border-blue-500/50 disabled:opacity-50"
-                            >
-                              Mark Paid
-                            </button>
-                          </div>
+                          <p className="max-w-md text-sm text-[#d3c6b8]">
+                            Record settled payments on the issued invoice. A saved link or quote does not count as payment.
+                          </p>
                         </div>
 
                         <button
                           type="button"
                           disabled={updatingId === request.id || agreementBusyId !== null}
-                          onClick={() => handleCreateRentalAgreement(request)}
+                          id="rental-agreement" onClick={() => handleCreateRentalAgreement(request)}
                           className="rounded-full border border-purple-500/20 bg-purple-500/10 px-4 py-2 text-xs font-black uppercase tracking-[0.08em] text-purple-300 transition hover:border-purple-500/50 disabled:opacity-50"
                             >
                           {agreementBusyId === request.id ? "Opening Agreement..." : "Create / Open Agreement"}
@@ -1125,6 +944,7 @@ const hasDateConflict = (
 
                             <input
                               type="text"
+                              aria-label="Assigned to"
                               value={request.assigned_to || ""}
                               onChange={(e) =>
                                 updateRequestField(
@@ -1144,6 +964,7 @@ const hasDateConflict = (
                             </label>
 
                             <select
+                              aria-label="Request priority"
                               value={request.priority || "normal"}
                               onChange={(e) =>
                                 updateRequestField(
@@ -1163,59 +984,21 @@ const hasDateConflict = (
                           </div>
 
                           <div>
-                            <label className="mb-2 block text-xs font-black uppercase tracking-[0.14em] text-[#8f8577]">
-                              Deposit Status
-                            </label>
-
-                            <select
-                              value={request.deposit_status || "not_required"}
-                              onChange={(e) =>
-                                updateRequestField(
-                                  request.id,
-                                  "deposit_status",
-                                  e.target.value
-                                )
-                              }
-                              className="w-full rounded-2xl border border-yellow-500/10 bg-black/40 px-4 py-3 text-[#fff7ed] outline-none focus:border-yellow-500/40"
-                            >
-                              {depositStatusOptions.map((status) => (
-                                <option key={status} value={status}>
-                                  {formatLabel(status)}
-                                </option>
-                              ))}
-                            </select>
+                            <p>Deposit status</p>
+                            <strong>{formatLabel(request.deposit_status || "not_required")}</strong>
                           </div>
-
                           <div>
-                            <label className="mb-2 block text-xs font-black uppercase tracking-[0.14em] text-[#8f8577]">
-                              Payment Status
-                            </label>
-
-                            <select
-                              value={request.payment_status || "unpaid"}
-                              onChange={(e) =>
-                                updateRequestField(
-                                  request.id,
-                                  "payment_status",
-                                  e.target.value
-                                )
-                              }
-                              className="w-full rounded-2xl border border-yellow-500/10 bg-black/40 px-4 py-3 text-[#fff7ed] outline-none focus:border-yellow-500/40"
-                            >
-                              {paymentStatusOptions.map((status) => (
-                                <option key={status} value={status}>
-                                  {formatLabel(status)}
-                                </option>
-                              ))}
-                            </select>
+                            <p>Payment status</p>
+                            <strong>{formatLabel(request.payment_status || "unpaid")}</strong>
                           </div>
-
                           <div>
                             <label className="mb-2 block text-xs font-black uppercase tracking-[0.14em] text-[#8f8577]">
                               Delivery Status
                             </label>
 
                             <select
+                              aria-label="Delivery status"
+                              disabled={request.approval_status !== "approved" || ["completed", "cancelled"].includes(request.status)}
                               value={request.delivery_status || "not_scheduled"}
                               onChange={(e) =>
                                 updateRequestField(
@@ -1226,7 +1009,13 @@ const hasDateConflict = (
                               }
                               className="w-full rounded-2xl border border-yellow-500/10 bg-black/40 px-4 py-3 text-[#fff7ed] outline-none focus:border-yellow-500/40"
                             >
-                              {deliveryStatusOptions.map((status) => (
+                              {deliveryStatusOptions.filter(status => {
+                                if (status === request.delivery_status) return true;
+                                if (status === "returned") return ["returned","inspection"].includes(request.status);
+                                if (["out_for_delivery","delivered","return_pickup_needed"].includes(status))
+                                  return ["scheduled_delivery","active_rental","return_due"].includes(request.status);
+                                return true;
+                              }).map((status) => (
                                 <option key={status} value={status}>
                                   {formatLabel(status)}
                                 </option>
@@ -1286,74 +1075,10 @@ const hasDateConflict = (
                                             />
                                         </div>
 
-                        <div className="mt-5">
-                          <label className="mb-2 block text-xs font-black uppercase tracking-[0.14em] text-[#8f8577]">
-                            Square Payment Link
-                          </label>
-
-                          <div className="grid gap-3 md:grid-cols-[1fr_auto]">
-                            <input
-                              type="url"
-                              value={request.payment_link || ""}
-                              onChange={(e) =>
-                                setRequests((prev) =>
-                                  prev.map((item) =>
-                                    item.id === request.id
-                                      ? {
-                                          ...item,
-                                          payment_link: e.target.value,
-                                        }
-                                      : item
-                                  )
-                                )
-                              }
-                              onBlur={(e) =>
-                                handlePaymentLinkChange(
-                                  request.id,
-                                  e.target.value
-                                )
-                              }
-                              placeholder="Paste Square payment link here"
-                              className="w-full rounded-2xl border border-yellow-500/10 bg-black/40 px-4 py-3 text-[#fff7ed] outline-none focus:border-yellow-500/40"
-                            />
-
-                            {request.payment_link ? (
-                              <div className="flex flex-col gap-2 sm:flex-row">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleCopyPaymentLink(request.payment_link)
-                                  }
-                                  className="rounded-2xl border border-yellow-500/20 bg-black/40 px-5 py-3 text-sm font-black uppercase tracking-[0.08em] text-[#fff7ed] transition hover:border-yellow-500/50"
-                                >
-                                  Copy
-                                </button>
-
-                                <a
-                                  href={request.payment_link}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="rounded-2xl border border-yellow-500/20 bg-[#f4b000] px-5 py-3 text-center text-sm font-black uppercase tracking-[0.08em] text-black transition hover:bg-[#f59e0b]"
-                                >
-                                  Open Link
-                                </a>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                disabled
-                                className="rounded-2xl border border-yellow-500/10 bg-black/20 px-5 py-3 text-sm font-black uppercase tracking-[0.08em] text-[#8f8577]"
-                              >
-                                No Link
-                              </button>
-                            )}
-                          </div>
-
-                          <p className="mt-2 text-xs text-[#8f8577]">
-                            Payment link saves when the field loses focus and
-                            creates a payment automation event.
-                          </p>
-                        </div>
+                        <PaymentLinkEditor key={request.id} id={request.id} saved={request.payment_link}
+                          onSave={value => setRequests(items => items.map(item =>
+                            item.id === request.id ? { ...item, payment_link: value } : item
+                          ))} />
 
                         <div className="mt-5">
                           <div className="mb-2 flex items-center justify-between gap-3">
@@ -1429,7 +1154,7 @@ const hasDateConflict = (
               ) : filteredRequests.length === 0 ? (
                 <p className="text-[#d3c6b8]">No requests match the current filters.</p>
               ) : (
-                <RentalRequestQueue requests={filteredRequests} />
+                <RentalRequestQueue requests={filteredRequests} now={now} />
               )}
             </div>
 
@@ -1445,8 +1170,8 @@ const hasDateConflict = (
             )}
             </>}
           </div>
-        </section>
-      </MainLayout>
+        </main>
+      </div>
     </PageTransition>
   );
 };

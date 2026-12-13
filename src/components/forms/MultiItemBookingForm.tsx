@@ -10,6 +10,8 @@ import type {
 } from "../../domain/models/rentalRequestWorkflow";
 import { submitPublicMultiItemRentalRequest } from "../../services/multiItemRentalRequestService";
 import {
+  withBookingInstants,
+  withCurrentRates,
   addRentalRequestDraftItem,
   createRentalRequestDraftItem,
   getRentalRequestEquipmentOptions,
@@ -46,7 +48,7 @@ export default function MultiItemBookingForm() {
 
   const prices = useRentalPrices();
   const equipmentOptions = catalogOptions.map(equipment => ({ ...equipment, dailyRate: prices.rows.find(row => row.equipment_id === equipment.id)?.daily_rate ?? 0 }));
-  const pricedItems = useMemo(() => items.map(item => ({ ...item, dailyRate: prices.rows.find(row => row.equipment_id === item.equipmentId)?.daily_rate ?? 0 })), [items, prices.rows]);
+  const pricedItems = useMemo(() => withCurrentRates(items, prices.rows), [items, prices.rows]);
   const submission = useMemo<RentalRequestSubmission>(
     () => ({
       customerType,
@@ -58,7 +60,7 @@ export default function MultiItemBookingForm() {
       projectType,
       notes,
       agreementAccepted,
-      items: pricedItems,
+      items: pricedItems.map(withBookingInstants),
     }),
     [
       agreementAccepted,

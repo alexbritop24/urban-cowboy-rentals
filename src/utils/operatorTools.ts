@@ -1,0 +1,224 @@
+import type { DeskRental } from "./rentalDesk";
+import type { RentalApprovalChecklist } from "../domain/models/rentalApproval";
+
+export interface UnitLine {
+  equipment_id: string | null;
+  equipment_name: string;
+  serial_number: string | null;
+  quantity: number;
+  start_date: string;
+  end_date: string;
+}
+export interface FleetRecord {
+  id: string;
+  status: string;
+  approval_status: string;
+  full_name: string;
+  business_name: string | null;
+  equipment_requested: string;
+  rental_request_items: UnitLine[];
+  rental_agreements: { status: string; agreement_items: UnitLine[] }[];
+}
+export interface Balance {
+  id: string;
+  invoice_number: string;
+  customer_name: string;
+  business_name: string | null;
+  balance_due: number;
+  amount_paid: number;
+  currency: string;
+  status: string;
+  due_at: string | null;
+  rental_request_id: string | null;
+  rental_requests: { is_test_data: boolean } | null;
+}
+export function openBalances(rows: Balance[]) {
+  const open = rows.filter(
+    (r) =>
+      !r.rental_requests?.is_test_data &&
+      ["issued", "overdue", "partially_paid"].includes(r.status),
+  );
+  const review = open.filter(
+    (r) =>
+      !r.rental_requests ||
+      r.currency !== "USD" ||
+      r.balance_due == null ||
+      !Number.isFinite(Number(r.balance_due)) ||
+      Number(r.balance_due) < 0,
+  );
+  const entries = open
+    .filter((r) => !review.includes(r) && Number(r.balance_due) > 0)
+    .sort(
+      (a, b) =>
+        (Date.parse(a.due_at || "") || Infinity) -
+        (Date.parse(b.due_at || "") || Infinity),
+    );
+  return { entries, review };
+}
+export function buildFleet(
+  records: FleetRecord[],
+  catalog: { id: string; name: string }[],
+  now: number,
+) {
+  type Slot = {
+    id: string;
+    name: string;
+    start: string;
+    end: string;
+    quantity: number;
+    state: string;
+  };
+  const groups = new Map<
+    string,
+    { name: string; units: Map<string, Slot[]> }
+  >();
+  for (const item of catalog)
+    groups.set(item.id, { name: item.name, units: new Map() });
+  const review = new Set<FleetRecord>();
+  for (const r of records) {
+    if (["cancelled", "completed", "returned", "inspection"].includes(r.status))
+      continue;
+    const agreements = r.rental_agreements.filter(
+      (a) => a.status !== "cancelled",
+    );
+    const lines = agreements.length
+      ? agreements.flatMap((a) => a.agreement_items)
+      : r.rental_request_items;
+    if (!lines.length || agreements.length > 1) review.add(r);
+    for (const line of lines) {
+      const key = line.equipment_id;
+      // The approval RPC uses closed UTC dates, including the return day.
+      if (
+        !key ||
+        !Number.isFinite(Date.parse(line.start_date)) ||
+        !Number.isFinite(Date.parse(line.end_date)) ||
+        Date.parse(line.end_date) <= Date.parse(line.start_date)
+      ) {
+        review.add(r);
+        continue;
+      }
+      const start = new Date(line.start_date).toISOString().slice(0, 10);
+      const end = new Date(line.end_date).toISOString().slice(0, 10);
+      const unit = line.serial_number?.trim().toUpperCase() || "";
+      const out = ["active_rental", "return_due"].includes(r.status);
+      const booked =
+        r.approval_status === "approved" ||
+        [
+          "confirmed",
+          "preparing_equipment",
+          "pickup_scheduled",
+          "scheduled_delivery",
+        ].includes(r.status);
+      const state = out
+        ? Date.parse(line.end_date) < now
+          ? "Late"
+          : "On rent"
+        : r.approval_status === "reversed"
+          ? "Review"
+          : booked
+            ? "Booked"
+            : agreements.length
+              ? "Agreement"
+              : "Inquiry";
+      if (!groups.has(key))
+        groups.set(key, { name: line.equipment_name, units: new Map() });
+      const units = groups.get(key)!.units;
+      const slots = units.get(unit) ?? [];
+      slots.push({
+        id: r.id,
+        name: r.business_name || r.full_name,
+        start,
+        end,
+        quantity: line.quantity,
+        state,
+      });
+      units.set(unit, slots);
+    }
+  }
+  const machines = Array.from(groups, ([key, group]) => {
+    if (!group.units.size) group.units.set("", []);
+    return Array.from(group.units, ([serial, slots]) => ({
+      key: key + "-" + serial,
+      name: group.name,
+      serial,
+      slots,
+    }));
+  }).flat();
+  return { machines, review: Array.from(review) };
+}
+
+export function guideStep(
+  r: DeskRental,
+  check: RentalApprovalChecklist | null,
+) {
+  if (["cancelled", "completed"].includes(r.status || ""))
+    return ["status", "Review the closed rental and its records."];
+  if (["returned", "inspection"].includes(r.status || ""))
+    return [
+      "status",
+      "Inspect the equipment and reconcile charges before closing.",
+    ];
+  if (["active_rental", "return_due"].includes(r.status || ""))
+    return [
+      "status",
+      "Confirm physical return before marking this rental returned.",
+    ];
+  if (!check || check.rentalRequestId !== r.id)
+    return [
+      "approval",
+      "Review the approval checklist. Requirements have not been verified.",
+    ];
+  const passed = (key: string) =>
+    check.checks.some((c) => c.key === key && c.state === "pass");
+  if (
+    !passed("item_data_complete") ||
+    !passed("initial_availability") ||
+    r.availability_status === "conflict"
+  )
+    return [
+      "approval",
+      "Check equipment, dates and availability before quoting.",
+    ];
+  if (
+    r.status === "new" &&
+    (!r.quote_amount ||
+      !["manual", "published"].includes(r.pricing_basis ?? ""))
+  )
+    return ["quote", "Resolve the equipment price before sending any quote."];
+  if (r.status === "new")
+    return [
+      "quote",
+      "Review the price, send the quote once and record its status.",
+    ];
+  if (
+    ![
+      "driver_license",
+      "driver_license_verification",
+      "insurance",
+      "insurance_verification",
+    ].every(passed)
+  )
+    return ["documents", "Collect and verify the license and insurance."];
+  if (!["acceptance", "card_authorization", "agreement_final"].every(passed))
+    return [
+      "agreement",
+      "Check the charges and terms. Record acceptance and card authorization before finalizing.",
+    ];
+  if (!passed("payment_requirement"))
+    return check.paymentPolicy === "unconfigured"
+      ? ["approval", "Payment requirements need configuration. Hold release."]
+      : [
+          "agreement",
+          "Open the finalized agreement and review its invoice and payment requirement.",
+        ];
+  if (
+    check.approvalState !== "approved" ||
+    r.approval_status !== "approved" ||
+    !passed("final_availability")
+  )
+    return [
+      "approval",
+      "Review the final availability check and obtain approval before release.",
+    ];
+  return ["status", "Verify the handoff and record pickup or delivery."];
+}

@@ -1,5 +1,5 @@
 import { operationalAutomationLogs } from "../../utils/dashboardRecords";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { supabase } from "../../lib/supabase";
 
@@ -9,20 +9,32 @@ const AutomationLogs = ({excludedRequestIds = []}: {excludedRequestIds?: readonl
   const [logs, setLogs] = useState<AutomationLog[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const fetchLogs = async () => {
-    const { data, error } = await supabase
-      .from("automation_logs")
-      .select("*")
-      .order("created_at", { ascending: false });
-
-    if (error) {
-      console.error("FETCH AUTOMATION LOGS ERROR:", error);
-    } else {
-      setLogs(data || []);
+  const [failed, setFailed] = useState(false);
+  const revision = useRef(0);
+  const fetchLogs = useCallback(async () => {
+    const request = ++revision.current;
+    try {
+      const fields = "id,created_at,rental_request_id,event_type,status,channel";
+      const [history, activity] = await Promise.all(
+        ["automation_logs", "rental_activity"].map(table =>
+          supabase.from(table).select(fields).order("created_at", { ascending: false }).limit(100)
+        )
+      );
+      if (request !== revision.current) return;
+      setFailed(Boolean(history.error || activity.error));
+      const historical = (history.data ?? []).map(row => ({
+        ...row, status: "unverified", message: "Historical entry. Check the provider before following up.",
+      }));
+      const current = (activity.data ?? []).map(row => ({
+        ...row, message: "Saved business action. Delivery has not been confirmed.",
+      }));
+      setLogs([...current, ...historical].sort((a,b) => Date.parse(b.created_at) - Date.parse(a.created_at)));
+    } catch {
+      if (request === revision.current) setFailed(true);
+    } finally {
+      if (request === revision.current) setLoading(false);
     }
-
-    setLoading(false);
-  };
+  }, []);
 
   useEffect(() => {
     const initialLoadTimer = window.setTimeout(() => {
@@ -36,7 +48,7 @@ const AutomationLogs = ({excludedRequestIds = []}: {excludedRequestIds?: readonl
         {
           event: "*",
           schema: "public",
-          table: "automation_logs",
+          table: "rental_activity",
         },
         () => {
           fetchLogs();
@@ -44,11 +56,15 @@ const AutomationLogs = ({excludedRequestIds = []}: {excludedRequestIds?: readonl
       )
       .subscribe();
 
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void fetchLogs();
+    }, 60000);
     return () => {
+      window.clearInterval(timer);
       window.clearTimeout(initialLoadTimer);
       supabase.removeChannel(channel);
     };
-  }, []);
+  }, [fetchLogs]);
 
   const visibleLogs = useMemo(() => operationalAutomationLogs(logs, excludedRequestIds), [logs, excludedRequestIds]);
 
@@ -64,7 +80,7 @@ const AutomationLogs = ({excludedRequestIds = []}: {excludedRequestIds?: readonl
     <div className="rounded-3xl border border-yellow-500/10 bg-[#11100d] p-6">
       <div className="mb-6 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
         <h2 className="text-2xl font-black text-[#fff7ed]">
-          Automation Logs
+          Recent activity
         </h2>
 
         <div className="flex items-center gap-3">
@@ -82,9 +98,11 @@ const AutomationLogs = ({excludedRequestIds = []}: {excludedRequestIds?: readonl
         </div>
       </div>
 
+      <p className="mb-3 text-sm">Latest 100 records from each source. Refresh after a change. These records do not confirm email or SMS delivery.</p>
+      {failed && <p role="alert">Some activity could not be loaded. Refresh before relying on this list.</p>}
       {visibleLogs.length === 0 ? (
         <p className="text-[#b8a99a]">
-          No automation logs yet.
+          No visible activity.
         </p>
       ) : (
         <div className="space-y-4">
@@ -104,9 +122,9 @@ const AutomationLogs = ({excludedRequestIds = []}: {excludedRequestIds?: readonl
 
                 <span
                   className={`rounded-full px-3 py-1 text-xs font-bold uppercase tracking-[0.12em] ${
-                    log.status === "success"
-                      ? "bg-green-500/10 text-green-400"
-                      : "bg-red-500/10 text-red-400"
+                    log.status === "recorded"
+                      ? "bg-blue-500/10 text-blue-200"
+                      : "bg-yellow-500/10 text-yellow-200"
                   }`}
                 >
                   {log.status}

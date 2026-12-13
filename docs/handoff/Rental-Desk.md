@@ -1,0 +1,48 @@
+# Urban Cowboy Rentals · Daily desk guide
+
+**Local preview for Jason** · Screens use sample records. Use the steps below during acceptance testing with Apex.
+
+## Start of day
+
+1. Open Rentals and refresh. If a warning says some records are missing, check the original bookings before relying on the counts.
+2. Select **Overdue** first. Check the return time and whether someone already received the equipment. Follow up with the renter if needed. A late label never charges a fee.
+3. Select **Starting today**. Review the pickup or delivery arrangement, documents, payment, approval and any changes to availability. A scheduled rental still needs a valid approval before release.
+4. Select **Due today**. Confirm the return plan. A late return can also be due today. The counts overlap.
+5. Select **New requests**. Check availability, price, and contact history. Use **Check customer contact** in the status filter to catch missed follow-ups. A saved quote does not mean an email went out.
+
+## Run the week
+
+Select a day to see starts and final returns for scheduled and active rentals. Use the arrows to move seven days and **Today** to come back. On a phone, swipe the days horizontally. For multi-item orders, open the rental for each item's own dates. The schedule shows the first start and last return of the entire order. It does not establish individual machine availability.
+
+Use **New rental request** for calls and walk-ins. Search by customer, phone or equipment. Select a row to open it. Selecting a count or a day resets other filters. Use **Clear filters** to return to the full list.
+
+## End of day
+
+Compare actual pickups and returns with the recorded statuses. Check each settled payment against the external receipt and issued invoice. The quote displayed in Rentals is the equipment estimate and may differ from the outstanding balance. Record returns before completing a rental. If the contract disagrees with the quote, stop before signing and flag it for review.
+
+## Acceptance exercise
+
+With sample records, find a late rental, identify tomorrow's first starts, locate an unpaid quote, open a customer record and preview a pricing change without publishing. Repeat on a phone. Record any step where help was needed. Apex should verify these tasks with Jason before release.
+
+## Fleet calendar
+
+Use **Fleet calendar** to look up a machine by name or serial. Select an occupied day, then open the linked record. Where available, the calendar uses the agreement equipment schedule. Otherwise it uses request items. Multiple active agreements and missing schedules need manual review. A record without a serial is grouped by equipment type, so check quantities and actual stock before committing. Idle equipment comes from the catalog and may have no individual unit identification.
+
+A booking, inquiry and draft agreement mean different things. Overlap means several entries share a day, including inquiries. An unreturned rental with a past end time stays flagged. In a multi-item rental the overall status applies to all the items, so verify each physical return. A blank cell means no activity found. Refresh before scheduling. Test records are hidden from this view but server conflict checks remain authoritative.
+
+The current database checks inclusive UTC calendar dates. An evening pickup in Utah can appear on the following UTC day. The daily overview displays Utah dates. Confirm exact times in the record and use the approval checklist before promising availability.
+
+## Guided processing
+
+Open a request and select the suggested next step, or choose a numbered section. The links move to the existing controls without changing records. The same checklist handles initial availability and final approval. If requirements cannot be loaded, refresh and check the record before continuing. For payment, open the finalized agreement to access its invoice, or use Balances for an existing outstanding invoice.
+
+## Outstanding balances
+
+Select **Balances**, refresh and choose **Past due** to prioritize collections. The amounts come from issued, partially paid or overdue USD invoices with a positive balance. The view treats an invoice as past due after its Utah due date or when marked overdue. It excludes drafts, cancelled, voided, settled and test records. Unlinked or unsupported invoices require separate review. Check the invoice against the external receipt before recording payment. No reminders or charges are triggered by opening this page.
+
+## Additional acceptance checks
+
+- Find two overlapping requests and confirm which one has approval. Check an order containing different item schedules.
+- Start a synthetic rental and use the suggested steps through the approval checklist. Confirm the link alone cannot approve or release equipment.
+- Compare a partially paid invoice against its balance, search by invoice number, then verify a settled invoice drops off after refresh.
+- Repeat the above on Jason's phone. Verify live access permissions and query results in hosted staging before handoff.

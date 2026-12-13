@@ -1,3 +1,4 @@
+import { suggestedDeposit } from "../../domain/pricing/leaseReview";
 import type { EditableAgreementFinancialField } from "../../services/agreementService";
 import type { RentalAgreement } from "../../types/agreement";
 import { formatDocumentCurrency } from "../../utils/documentPresentation";
@@ -22,7 +23,9 @@ const PricingSummary = ({
   notice,
   isLocked,
   updateFinancialField,
-}: PricingSummaryProps) => (
+}: PricingSummaryProps) => {
+  const suggestion = suggestedDeposit(agreement.items, agreement.clause_snapshot);
+  return (
   <section className="document-section document-totals border-t border-[#d8d0c6] pt-7">
     <div className="flex items-center justify-between gap-6">
       <div>
@@ -46,6 +49,15 @@ const PricingSummary = ({
         </span>
       </div>
 
+      {!isLocked && <div className="document-no-print text-sm text-[#51432d]">
+        {suggestion === null ? "Review the deposit for this order. No complete suggestion is available." :
+          <button type="button" className="rounded-lg border border-current px-3 py-2 font-bold"
+            disabled={isSaving || agreement.deposit_amount === suggestion}
+            onClick={() => updateFinancialField("deposit_amount", suggestion)}>
+            {agreement.deposit_amount === suggestion ? "Using" : "Use"} suggested deposit of {currency(suggestion)}
+          </button>}
+        <p>Check the amount before signing. Saving it changes the agreement total and does not charge a card.</p>
+      </div>}
       <FinancialInput
         label="Deposit"
         value={agreement.deposit_amount}
@@ -76,7 +88,8 @@ const PricingSummary = ({
       </div>
     </div>
   </section>
-);
+  );
+};
 
 interface FinancialInputProps {
   label: string;
@@ -93,6 +106,7 @@ const FinancialInput = ({ label, value, disabled, onChange }: FinancialInputProp
     <div>
       <input
         type="number"
+        aria-label={label}
         min="0"
         step="0.01"
         value={value}

@@ -1,3 +1,4 @@
+import { publishedSubtotal, rentalBillingDays } from "../pricing/publishedRates";
 import { rentalRequestDraftsToItems } from "../adapters/rentalRequestDraftAdapters";
 import { rentalRequestItemsToLegacyFields } from "../adapters/legacyItemAdapters";
 import { DomainValidationError } from "../errors/DomainValidationError";
@@ -14,10 +15,6 @@ import type {
   RentalRequestItemDraft,
 } from "../models/rentalRequestWorkflow";
 import type { RentalRequestWorkflowRepository } from "../models/rentalRequestWorkflowRepository";
-import {
-  calculateRentalDays,
-  calculateRentalItemsSubtotal,
-} from "../pricing/rentalPricing";
 import {
   assertValidRentalRequestSubmission,
   validateRentalRequestItemDrafts,
@@ -41,13 +38,9 @@ const getRentalDuration = (items: readonly RentalRequestItemDraft[]): string => 
 
   const item = items[0];
   if (!item) return "";
-  const days = calculateRentalDays(item.startDate, item.endDate);
+  const days = rentalBillingDays(item.startDate, item.endDate);
   return `${days} day${days === 1 ? "" : "s"}`;
 };
-
-const getEstimatedSubtotal = (
-  items: readonly RentalRequestItemDraft[]
-): number => calculateRentalItemsSubtotal(items);
 
 const assertWriteFeature = (
   repository: RentalRequestWorkflowRepository | undefined,
@@ -88,7 +81,7 @@ const prepareItems = (
     pickupDate,
     returnDate,
     rentalDuration: getRentalDuration(drafts),
-    estimatedSubtotal: getEstimatedSubtotal(drafts),
+    estimatedSubtotal: publishedSubtotal(drafts),
   };
 };
 

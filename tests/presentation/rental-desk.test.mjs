@@ -1,0 +1,72 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  localDay,
+  nextAction,
+  schedule,
+  shiftDay,
+} from "../../src/utils/rentalDesk.ts";
+
+const now = Date.parse("2026-12-13T02:00:00Z");
+const row = {
+  status: "active_rental",
+  pickup_date: "2026-12-12T18:00:00Z",
+  return_date: "2026-12-13T01:00:00Z",
+};
+test("Utah clock keeps due and late returns distinct across midnight UTC", () => {
+  assert.equal(localDay(row.return_date), "2026-12-12");
+  assert.equal(schedule(row, now).returns, true);
+  assert.equal(schedule(row, now).late, true);
+  assert.equal(schedule(row, Date.parse(row.return_date)).late, false);
+  assert.equal(
+    schedule({ ...row, return_date: "2026-12-12" }, now).late,
+    false,
+  );
+  assert.equal(nextAction(row, now), "Follow up on return");
+  assert.equal(shiftDay("2026-12-31", 1), "2027-01-01");
+});
+test("only reserved and checked-out rentals affect the daily schedule", () => {
+  for (const status of [
+    "new",
+    "cancelled",
+    "completed",
+    "returned",
+    "inspection",
+    "quote_sent",
+  ]) {
+    const result = schedule({ ...row, status }, now);
+    assert.ok(!result.starts && !result.returns && !result.out && !result.late);
+  }
+  assert.equal(
+    schedule({ ...row, status: "pickup_scheduled" }, now).starts,
+    true,
+  );
+  assert.equal(
+    nextAction(
+      { ...row, status: "confirmed", approval_status: "reversed" },
+      now,
+    ),
+    "Review approval",
+  );
+  assert.equal(
+    nextAction({ ...row, status: "new", availability_status: "conflict" }, now),
+    "Resolve conflict",
+  );
+});
+test("server availability enables quote review only with a usable price", () => {
+  const draft = {
+    status: "new",
+    availability_status: "available",
+    pricing_basis: "published",
+    quote_amount: 1200,
+  };
+  assert.equal(nextAction(draft, now), "Review quote");
+  assert.equal(
+    nextAction({ ...draft, quote_amount: null }, now),
+    "Needs price review",
+  );
+  assert.equal(
+    nextAction({ ...draft, availability_status: "pending_review" }, now),
+    "Check availability",
+  );
+});

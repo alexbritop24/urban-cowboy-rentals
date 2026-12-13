@@ -88,7 +88,7 @@ export default function RentalItemEditor({
 
         <label>
           <span className="mb-2 block text-xs font-black uppercase tracking-[0.14em] text-[#8f8577]">
-            Start date and time
+            Start time (Utah)
           </span>
           <input
             type="datetime-local"
@@ -106,7 +106,7 @@ export default function RentalItemEditor({
 
         <label>
           <span className="mb-2 block text-xs font-black uppercase tracking-[0.14em] text-[#8f8577]">
-            End date and time
+            Return time (Utah)
           </span>
           <input
             type="datetime-local"
@@ -142,7 +142,7 @@ export default function RentalItemEditor({
 
         <label>
           <span className="mb-2 block text-xs font-black uppercase tracking-[0.14em] text-[#8f8577]">
-            Daily rate
+            Reference daily rate
           </span>
           <input
             type="number"
@@ -175,10 +175,8 @@ export default function RentalItemEditor({
       <div className="mt-5 flex flex-col gap-2 rounded-2xl border border-yellow-500/10 bg-[#f4b000]/5 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
         <span className="text-sm text-[#b8a99a]">
           {pricing
-            ? `${pricing.billableDays} billable day${
-                pricing.billableDays === 1 ? "" : "s"
-              }`
-            : "Complete the schedule to calculate pricing"}
+            ? "Rate applied · " + pricing.basis + " · Your return time stays the same"
+            : item.startDate && item.endDate ? "Staff will confirm this duration" : "Complete the schedule to calculate pricing"}
         </span>
         <strong className="text-xl text-[#fff7ed]">
           {pricing ? `$${pricing.lineTotal.toFixed(2)}` : "—"}

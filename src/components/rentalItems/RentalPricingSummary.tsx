@@ -22,7 +22,7 @@ export default function RentalPricingSummary({
         <div className="flex items-center justify-between gap-4">
           <dt className="text-[#b8a99a]">Equipment subtotal</dt>
           <dd className="font-black text-[#fff7ed]">
-            {pricing === null ? "—" : `$${pricing.subtotal.toFixed(2)}`}
+            {pricing === null ? "Pending review" : `$${pricing.subtotal.toFixed(2)}`}
           </dd>
         </div>
 

@@ -13,6 +13,7 @@ import {
 
 interface RentalApprovalChecklistProps {
   rentalRequestId: string;
+  onChecklist?: (state: RentalApprovalChecklistModel|null) => void;
   onStateChange?: (state: RentalApprovalChecklistModel) => void;
 }
 
@@ -77,9 +78,11 @@ const errorMessage = (error: unknown): string =>
 
 export default function RentalApprovalChecklist({
   rentalRequestId,
+  onChecklist,
   onStateChange,
 }: RentalApprovalChecklistProps) {
   const [checklist, setChecklist] = useState<RentalApprovalChecklistModel | null>(null);
+  useEffect(()=>{onChecklist?.(checklist);return ()=>onChecklist?.(null)},[checklist,onChecklist]);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState<"initial" | "approve" | "reverse" | null>(null);
   const [notice, setNotice] = useState("");

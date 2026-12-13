@@ -2,7 +2,7 @@ import CustomerAccountPage from "./pages/CustomerAccountPage";
 import { useEffect } from "react";
 import { loadRentalPrices } from "./hooks/useRentalPrices";
 import { AnimatePresence } from "framer-motion";
-import { Route, Routes, useLocation } from "react-router-dom";
+import { Link, Route, Routes, useLocation } from "react-router-dom";
 
 import ProtectedRoute from "./components/auth/ProtectedRoute";
 import AboutPage from "./pages/AboutPage";
@@ -67,6 +67,14 @@ function App() {
             </ProtectedRoute>
           }
         />
+        <Route path="*" element={
+          <main className="mx-auto max-w-xl px-6 py-24 text-[#fff7ed]">
+            <h1 className="text-3xl font-bold">Page unavailable</h1>
+            <p className="my-5">Check the link or browse available rental equipment.</p>
+            <Link to="/equipment" className="text-[#ffd06b] underline">Browse equipment</Link>
+            <Link to="/" className="ml-6 underline">Home</Link>
+          </main>
+        } />
       </Routes>
     </AnimatePresence>
   );

@@ -29,3 +29,14 @@ export const mountainBookingDateTimeToIso = (dateTime: string): string | null =>
 
   return null;
 };
+
+const denverClock = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "America/Denver", year: "numeric", month: "2-digit", day: "2-digit",
+  hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+});
+
+export const bookingInputTime = (iso: string) => {
+  if (!/(Z|[+-]\d{2}:?\d{2})$/i.test(iso)) return iso;
+  const local = denverClock.format(new Date(iso)).replace(" ", "T");
+  return local.endsWith(":00") ? local.slice(0, 16) : local;
+};

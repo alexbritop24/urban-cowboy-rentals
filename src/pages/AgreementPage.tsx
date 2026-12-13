@@ -1,3 +1,4 @@
+import { needsLeaseReview } from "../domain/pricing/leaseReview";
 import ApprovedAgreementTerms from "../components/agreement/ApprovedAgreementTerms";
 import { hasApprovedDocument } from "../utils/approvedAgreementDocument";
 import { useEffect, useState } from "react";
@@ -114,8 +115,12 @@ export default function AgreementPage() {
     }
   };
 
+  const leaseHold = agreement && !agreement.acceptance_acknowledged &&
+    needsLeaseReview(agreement.items, agreement.clause_snapshot);
+  const holdMessage = "Pause before signing. The October lease lists different rates or deposit information for this equipment. Check Exhibit C and obtain an approved, consistent lease before proceeding.";
+
   const handleRecordAcceptance = async () => {
-    if (!agreement) return;
+    if (!agreement || leaseHold) return;
 
     setIsSavingAcceptance(true);
     setNotice("");
@@ -180,7 +185,7 @@ export default function AgreementPage() {
   };
 
   const handleDownloadPdf = async () => {
-    if (!agreement) return;
+    if (!agreement || leaseHold) return;
 
     setIsGeneratingPdf(true);
     setNotice("");
@@ -208,7 +213,7 @@ export default function AgreementPage() {
   const isFinalized = Boolean(agreement.locked_at);
   const isAccepted = agreement.signature_status !== "pending";
   const hasVerifiedSnapshot = agreement.snapshot_availability.status === "verified";
-  const printReadiness = getAgreementPrintReadiness(
+  const printReadiness = leaseHold ? { enabled: false as const, message: holdMessage } : getAgreementPrintReadiness(
     agreement.snapshot_availability
   );
   const currentDriverLicense = documentState?.documents.find(
@@ -316,6 +321,7 @@ export default function AgreementPage() {
                 </section>
               )}
 
+              {leaseHold ? <p role="alert" className="rounded-lg bg-amber-100 p-5 font-bold text-amber-950">{holdMessage}</p> :
               <SignatureSection
                 agreement={agreement}
                 signerName={signerName}
@@ -328,7 +334,7 @@ export default function AgreementPage() {
                 onAgreementAcceptedChange={setAgreementAccepted}
                 onCardAuthorizationChange={setCardAuthorizationAcknowledged}
                 onSave={handleRecordAcceptance}
-              />
+              />}
 
               <AgreementEvidenceSummary agreement={agreement} />
 
@@ -340,7 +346,7 @@ export default function AgreementPage() {
           </article>
 
           <div className="mt-8">
-            <AgreementDocumentActions
+            {!leaseHold && <AgreementDocumentActions
               agreement={agreement}
               documentPrerequisitesSatisfied={documentPrerequisitesSatisfied}
               isCreatingInvoice={isCreatingInvoice}
@@ -353,7 +359,7 @@ export default function AgreementPage() {
               onDownloadPdf={handleDownloadPdf}
               onFinalize={handleFinalizeAgreement}
               onPrint={() => window.print()}
-            />
+            />}
           </div>
         </DocumentPrintBoundary>
       </MainLayout>

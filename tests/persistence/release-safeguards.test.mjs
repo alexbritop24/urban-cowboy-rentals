@@ -1,0 +1,237 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFile, readdir } from "node:fs/promises";
+import {
+  createDatabase, createRequest, callStaffRpc, setRole, resetRole, isoDaysFromNow,
+  createAgreement, acceptAgreement, registerDocument, reviewLicense, reviewInsurance,
+  finalizeAgreement, expectDatabaseError, getChecklist,
+} from "./rental-fixtures.mjs";
+
+const currentDatabase = async (t, octoberTerms = false) => {
+  const db = await createDatabase();
+  t.after(() => db.close());
+  await db.exec("create schema auth; create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz)");
+  const dir = new URL("../../supabase/migrations/", import.meta.url);
+  for (const file of (await readdir(dir)).sort()) {
+    if (file.endsWith(".sql") && file > "20260810000100_utah_driver_license_verification.sql") {
+      await db.exec(await readFile(new URL(file, dir), "utf8"));
+    }
+  }
+  // Synthetic terms isolate the money path. Exercise the real exhibit hold separately.
+  if (octoberTerms) await db.exec(await readFile(new URL("../../supabase/operations/activate-approved-equipment-lease.sql", import.meta.url), "utf8"));
+  return db;
+};
+
+const issue = async (db, id, deposit = 0) => {
+  const staff = (sql, args) => callStaffRpc(db, sql, args);
+  await staff("select public.confirm_rental_request_initial_availability($1,'Synthetic check')", [id]);
+  const license = await registerDocument(db, id, "driver_license");
+  await registerDocument(db, id, "insurance");
+  await reviewInsurance(db, id);
+  await reviewLicense(db, id, license, "verified", "UT", "Synthetic verification");
+  const agreement = await createAgreement(db, id);
+  if (deposit) await staff("select public.update_rental_agreement_financials($1,$2,0,0)",[agreement,deposit]);
+  await acceptAgreement(db, agreement);
+  await finalizeAgreement(db, agreement);
+  const invoice = (await staff("select public.create_invoice_for_agreement($1) as id", [agreement])).rows[0].id;
+  await staff("select public.issue_invoice($1)", [invoice]);
+  return invoice;
+};
+
+test("latest migrations preserve a weekly price through acceptance, receipt retries and authorized return", async t => {
+  const db = await currentDatabase(t);
+  const id = await createRequest(db, "Tier", 60, 7);
+  const staff = (sql, args = [id]) => callStaffRpc(db, sql, args);
+  const move = state => staff("update rental_requests set status=$2 where id=$1 returning status", [id,state]);
+  const header = async () => (await db.query("select * from rental_requests where id=$1",[id])).rows[0];
+  assert.equal(Number((await header()).quote_amount), 1200);
+  await expectDatabaseError(() => move("completed"), "invalid rental transition");
+  await expectDatabaseError(() => move("confirmed"), "approval");
+  await expectDatabaseError(() => staff("update rental_requests set delivery_status='delivered' where id=$1"), "approval");
+  await expectDatabaseError(() => staff("update rental_requests set payment_status='paid' where id=$1"), "invoice");
+  await expectDatabaseError(() => staff("update rental_requests set quote_amount=1960 where id=$1"), "locked");
+  await db.exec("update private.rental_equipment_catalog set rate_options=jsonb_set(rate_options,'{1,price}','1500') where equipment_id='bobcat-t550-skid-steer'");
+  const invoice = await issue(db, id);
+  const amounts = (await db.query(`select a.quote_amount, ai.line_total as agreement_line,
+    i.subtotal, ii.line_total as invoice_line from invoices i
+    join rental_agreements a on a.id=i.rental_agreement_id
+    join agreement_items ai on ai.rental_agreement_id=a.id
+    join invoice_items ii on ii.invoice_id=i.id where i.id=$1`, [invoice])).rows[0];
+  assert.deepEqual(Object.values(amounts).map(Number), [1200,1200,1200,1200]);
+  const post = (op, amount, ref, method="square") => staff(
+    "select public.post_invoice_payment($1,$2,$3,$4,$5,null) as id",
+    [op,invoice,amount,method,ref]).then(result=>result.rows[0].id);
+  await expectDatabaseError(() => staff("select public.record_invoice_payment($1,400,'square','test',null)",[invoice]), "permission denied");
+  await expectDatabaseError(() => post(randomUUID(),400,null), "receipt");
+  const key=randomUUID();
+  const receipt=await post(key,400,"UCR-TEST");
+  assert.equal(await post(key,400,"UCR-TEST"),receipt);
+  assert.equal(await post(randomUUID(),400," ucr-test "),receipt);
+  await expectDatabaseError(() => post(key,401,"UCR-TEST"),"different details");
+  await expectDatabaseError(() => post(randomUUID(),401,"ucr-test"),"different details");
+  assert.equal((await header()).payment_status,"partial");
+  const balance=async () => Number((await db.query("select balance_due from invoices where id=$1",[invoice])).rows[0].balance_due);
+  assert.equal(await balance(),800);
+  await db.exec("update private.rental_approval_configuration set configuration_value='invoice_paid' where configuration_key='payment_policy'");
+  assert.equal((await getChecklist(db,id)).actions.canApprove,false);
+  const cash=randomUUID();
+  const first=await post(cash,400,null,"cash");
+  assert.equal(await post(cash,400,null,"cash"),first);
+  const last=randomUUID();
+  const final=await post(last,400,null,"cash");
+  assert.notEqual(final,first);
+  assert.equal(await post(last,400,null,"cash"),final);
+  assert.equal(await balance(),0);
+  assert.equal((await header()).payment_status,"paid");
+  assert.equal((await header()).deposit_status,"not_required");
+  await staff("select public.approve_rental_request($1,'Synthetic approval')");
+  await move("confirmed");
+  await staff("select public.reverse_rental_approval($1,'Synthetic hold')");
+  await expectDatabaseError(() => move("active_rental"), "approval");
+  await staff("select public.approve_rental_request($1,'Synthetic reapproval')");
+  await move("pickup_scheduled");
+  await move("active_rental");
+  await expectDatabaseError(() => move("completed"),"invalid rental transition");
+  await move("returned");
+  await move("completed");
+  await expectDatabaseError(() => move("new"),"invalid rental transition");
+  const events=(await staff("select event_type,status from rental_activity where rental_request_id=$1")).rows;
+  assert.equal(events.filter(r=>r.event_type==="rental_completed").length,1);
+  assert.ok(events.every(r=>r.status==="recorded"));
+});
+
+test("activity is staff read-only, phone quotes survive issuance and deposit reconciliation", async t => {
+  const db = await currentDatabase(t);
+  const id=randomUUID();
+  const staff=(sql,args=[id])=>callStaffRpc(db,sql,args);
+  const details={full_name:"Synthetic Renter",email:"demo@example.test",phone:"8015550100",
+    equipment_requested:"2024 Bobcat T550 Track Loader",source:"phone",customer_type:"individual",
+    pickup_date:isoDaysFromNow(30),return_date:isoDaysFromNow(32),fulfillment_type:"Pickup"};
+  await staff("select public.create_staff_rental_request($1,$2::jsonb)",[id,JSON.stringify(details)]);
+  assert.equal(Number((await db.query("select quote_amount from rental_requests where id=$1",[id])).rows[0].quote_amount),560);
+  await expectDatabaseError(()=>staff("update rental_requests set quote_amount=510 where id=$1"),"locked");
+  const invoice=await issue(db,id,395);
+  const op=randomUUID();
+  for (const key of [op,op,randomUUID()]) {
+    await staff("select post_invoice_payment($1,$2,400,'square','synthetic-receipt')",[key,invoice]);
+  }
+  await staff("update rental_requests set payment_link='https://example.test/synthetic' where id=$1");
+  const summary=(await db.query("select i.balance_due,r.payment_status,r.deposit_status from invoices i join rental_requests r on i.rental_request_id=r.id where i.id=$1",[invoice])).rows[0];
+  assert.deepEqual(summary,{balance_due:"555.00",payment_status:"partial",deposit_status:"paid"});
+
+  assert.equal((await db.query("select deposit_status from rental_requests where id=$1",[id])).rows[0].deposit_status,"paid");
+  assert.equal(Number((await db.query("select subtotal from invoices where id=$1",[invoice])).rows[0].subtotal),560);
+  await expectDatabaseError(()=>staff("update rental_requests set quote_amount=100 where id=$1"),"locked");
+  await db.exec("insert into automation_logs(event_type,channel,status) values('synthetic','system','test')");
+  for(const role of ["anon","authenticated"]) {
+    await setRole(db,role,{sub:randomUUID()});
+    for(const table of ["automation_logs","rental_activity"]) {
+      if (role==="anon") await expectDatabaseError(()=>db.query("select id from "+table),"permission denied");
+      else assert.equal((await db.query("select id from "+table)).rows.length,0);
+      await expectDatabaseError(()=>db.exec("insert into "+table+" default values"),"permission denied");
+    }
+    if (role==="authenticated") await expectDatabaseError(()=>db.query("select post_invoice_payment($1,$2,1,'cash')",[randomUUID(),invoice]),"staff");
+    await resetRole(db);
+  }
+  await expectDatabaseError(()=>staff("select message from automation_logs",[]),"permission denied");
+  assert.equal((await staff("select id from automation_logs",[])).rows.length,1);
+});
+
+test("exact tiers, quantity and a mixed schedule stay itemized through invoice and replacement", async t => {
+  const db = await currentDatabase(t);
+  const id = await createRequest(db, "Mixed", 100, 1);
+  const replace = items => callStaffRpc(db,
+    "select replace_rental_request_items($1,$2::jsonb,'{}'::jsonb)",[id,JSON.stringify(items)]);
+  const item = (equipment_id, hours, quantity=1) => ({
+    equipment_id, quantity, start_date:isoDaysFromNow(100),
+    end_date:new Date(Date.parse(isoDaysFromNow(100+Math.floor(hours/24)))+3600000*(hours%24)).toISOString(),
+  });
+  const header = async () => (await db.query("select quote_amount,pricing_basis from rental_requests where id=$1",[id])).rows[0];
+  const bobcat = hours => item("bobcat-t550-skid-steer",hours);
+  assert.equal(Number((await header()).quote_amount),280);
+  await expectDatabaseError(()=>replace([bobcat(0)]),"Return time");
+  await replace([bobcat(167),item("lamar-telescopic-dump-9-ton",4,2)]);
+  assert.equal((await header()).pricing_basis,"published");
+  assert.equal(Number((await header()).quote_amount),1460);
+  await expectDatabaseError(()=>callStaffRpc(db,"update rental_requests set quote_amount=1 where id=$1",[id]),"locked");
+  await replace([bobcat(336),item("lamar-telescopic-dump-9-ton",4,2)]);
+  assert.equal(Number((await header()).quote_amount),2260);
+  const invoice=await issue(db,id);
+  const lines=(await db.query("select line_total from invoice_items where invoice_id=$1 order by display_order",[invoice])).rows;
+  assert.deepEqual(lines.map(r=>Number(r.line_total)),[2000,260]);
+});
+
+test("guest and verified account intake receive server prices without widening their access", async t => {
+  const db=await currentDatabase(t);
+  const account=randomUUID();
+  await db.query("insert into auth.users values($1,'qa@example.test',now())",[account]);
+  for(const role of ["anon","authenticated"]) {
+    await setRole(db,role,role==="authenticated"?{sub:account}:{});
+    const args=[isoDaysFromNow(90),isoDaysFromNow(97)];
+    if(role==="authenticated") args.push(account);
+    await db.query(`insert into rental_requests(customer_type,full_name,phone,email,equipment_requested,
+      rental_start_date,rental_end_date,pickup_date,return_date,fulfillment_type,agreement_accepted,
+      source,status,priority,payment_status,deposit_status,delivery_status,availability_status
+      ${role==="authenticated"?",customer_user_id":""})
+      values('individual','QA Synthetic','8015550100','qa@example.test','2024 Bobcat T550 Track Loader',
+      $1::timestamptz::date,$2::timestamptz::date,$1,$2,'Pickup',true,'website','new','normal',
+      'unpaid','not_required','not_scheduled','pending_review'${role==="authenticated"?",$3":""})`,args);
+    await resetRole(db);
+  }
+  const result=await db.query("select r.customer_user_id, r.quote_amount, i.published_total from rental_requests r join rental_request_items i on i.rental_request_id=r.id");
+  assert.equal(result.rows.length,2);
+  assert.equal(result.rows.filter(row=>row.customer_user_id===account).length,1);
+  assert.ok(result.rows.every(row=>Number(row.quote_amount)===1200 && Number(row.published_total)===1200));
+});
+
+test("disabled rollout does not silently enable items or incomplete agreements", async t => {
+  const db=await currentDatabase(t);
+  await db.exec("update private.release_feature_flags set enabled=false where feature_key='multi_item_rental_requests'");
+  await expectDatabaseError(()=>createRequest(db,"Off",60,7),"not enabled");
+  const id=randomUUID();
+  await callStaffRpc(db,"select public.create_staff_rental_request($1,$2::jsonb)",[id,JSON.stringify({
+    full_name:"Synthetic Staff",email:"off@example.test",phone:"8015550100",
+    equipment_requested:"2024 Bobcat T550 Track Loader",source:"walk_in",customer_type:"individual",
+    pickup_date:isoDaysFromNow(30),return_date:isoDaysFromNow(37),fulfillment_type:"Pickup"
+  })]);
+  assert.equal((await db.query("select * from rental_request_items")).rows.length,0);
+  await expectDatabaseError(()=>createAgreement(db,id),"equipment record");
+});
+
+test("October lease with conflicting weekly prices cannot be accepted", async t => {
+  const db=await currentDatabase(t,true);
+  const id=await createRequest(db,"Hold",50,7);
+  await callStaffRpc(db,"select public.confirm_rental_request_initial_availability($1,'Synthetic check')",[id]);
+  const license = await registerDocument(db, id, "driver_license");
+  await registerDocument(db, id, "insurance");
+  await reviewInsurance(db, id);
+  await reviewLicense(db, id, license, "verified", "UT", "Synthetic verification");
+  const agreement=await createAgreement(db,id);
+  await expectDatabaseError(()=>acceptAgreement(db,agreement),"October lease");
+  const row=(await db.query("select quote_amount,acceptance_acknowledged from rental_agreements where id=$1",[agreement])).rows[0];
+  assert.equal(Number(row.quote_amount),1200);
+  assert.equal(row.acceptance_acknowledged,false);
+});
+
+test("staff record one contact check, with no delivery or quote side effect", async t => {
+  const db=await currentDatabase(t);
+  const id=await createRequest(db,"Contact",25,2);
+  const rpc="select confirm_request_contact($1,$2) as result";
+  for (const role of ["anon","authenticated"]) {
+    await setRole(db,role,{sub:randomUUID()});
+    await expectDatabaseError(()=>db.query(rpc,[id,"spoke"]),role==="anon"?"permission denied":"Staff");
+    await resetRole(db);
+  }
+  await expectDatabaseError(()=>callStaffRpc(db,rpc,[id,"delivered"]),"method");
+  const first=await callStaffRpc(db,rpc,[id,"spoke"]);
+  const retry=await callStaffRpc(db,rpc,[id,"sent_mail"]);
+  assert.deepEqual(first.rows,retry.rows);
+  assert.equal(first.rows[0].result.method,"spoke");
+  await expectDatabaseError(()=>callStaffRpc(db,"delete from rental_contact_confirmations where rental_request_id=$1",[id]),"permission denied");
+  assert.equal((await db.query("select status from rental_requests where id=$1",[id])).rows[0].status,"new");
+  assert.equal((await db.query("select * from automation_logs")).rows.length,0);
+  await setRole(db,"authenticated",{sub:randomUUID()});
+  assert.equal((await db.query("select method from rental_contact_confirmations")).rows.length,0);
+  await resetRole(db);
+});

@@ -11,6 +11,7 @@ export interface RentalRequestItemDraft {
   endDate: string;
   quantity: number;
   dailyRate: number;
+  rates?: readonly { label: string; price: number }[];
   serialNumber: string | null;
   notes: string;
 }
@@ -35,7 +36,7 @@ export interface PreparedRentalRequestCommand {
   pickupDate: string;
   returnDate: string;
   rentalDuration: string;
-  estimatedSubtotal: number;
+  estimatedSubtotal: number | null;
 }
 
 export interface RentalRequestCreationResult {
@@ -54,5 +55,5 @@ export interface ReplaceRentalRequestItemsCommand {
   pickupDate: string;
   returnDate: string;
   rentalDuration: string;
-  estimatedSubtotal: number;
+  estimatedSubtotal: number | null;
 }

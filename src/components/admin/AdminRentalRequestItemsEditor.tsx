@@ -11,6 +11,8 @@ import {
   adminRentalRequestWorkflowService,
 } from "../../services/multiItemRentalRequestService";
 import {
+  withBookingInstants,
+  withCurrentRates,
   addRentalRequestDraftItem,
   getRentalRequestEquipmentOptions,
   isRentalRequestStatusEditable,
@@ -51,6 +53,7 @@ export default function AdminRentalRequestItemsEditor({
   const [isSaving, setIsSaving] = useState(false);
   const [hasLoaded, setHasLoaded] = useState(false);
   const [items, setItems] = useState<RentalRequestItemDraft[]>([]);
+  const pricedItems = withCurrentRates(items, prices.rows);
   const [issues, setIssues] = useState<DomainValidationIssue[]>([]);
   const [notice, setNotice] = useState("");
   const [serverAllowsEditing, setServerAllowsEditing] = useState(false);
@@ -143,7 +146,7 @@ export default function AdminRentalRequestItemsEditor({
 
       await adminRentalRequestWorkflowService.replaceItems(
         rentalRequestId,
-        items
+        pricedItems.map(withBookingInstants)
       );
       setNotice("Equipment items saved. Availability now requires review.");
       onSaved();
@@ -168,8 +171,7 @@ export default function AdminRentalRequestItemsEditor({
             Multi-item request
           </p>
           <p className="mt-1 text-sm text-[#b8a99a]">
-            Edit equipment schedules, quantities, and notes. Catalog pricing is
-            verified by the server when saved.
+            Saving this schedule replaces the quote using current catalog prices and resets availability review.
           </p>
         </div>
         <button
@@ -203,7 +205,7 @@ export default function AdminRentalRequestItemsEditor({
           ) : (
             <>
               <RentalItemEditorList
-                items={items}
+                items={pricedItems}
                 equipmentOptions={equipmentOptions}
                 issues={issues}
                 onItemsChange={updateItems}
@@ -221,14 +223,14 @@ export default function AdminRentalRequestItemsEditor({
                   <button
                     type="button"
                     onClick={saveItems}
-                    disabled={isSaving}
+                    disabled={isSaving || prices.loading || Boolean(prices.error)}
                     className="rounded-full bg-[#f4b000] px-6 py-3 text-sm font-black uppercase tracking-[0.08em] text-black transition hover:bg-[#f59e0b] disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {isSaving ? "Saving items..." : "Save equipment items"}
                   </button>
                 </div>
 
-                <RentalPricingSummary items={items} showPendingFees={false} />
+                <RentalPricingSummary items={pricedItems} showPendingFees={false} />
               </div>
             </>
           )}

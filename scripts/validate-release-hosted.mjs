@@ -137,7 +137,8 @@ const rpcCalls = (client) => [
   [
     "Payment recording",
     () =>
-      client.rpc("record_invoice_payment", {
+      client.rpc("post_invoice_payment", {
+        operation_id_value: nilUuid,
         target_invoice_id: nilUuid,
         payment_amount: 1,
         payment_method_value: "other",

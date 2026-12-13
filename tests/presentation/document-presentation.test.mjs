@@ -1199,3 +1199,22 @@ test("approved dates use real acceptance events and Square card data is never in
   assert.match(pending,/Populated upon acceptance/);
   assert.match(pending,/Populated upon acknowledgment/);
 });
+
+test("weekly agreement and invoice PDFs carry the saved duration price and pricing note", async () => {
+  const template=JSON.parse(await source("scripts/review-agreement/jason-review.fixture.json"));
+  template.schema="ucr-approved-equipment-lease/v1";
+  const line = {startDate:"2028-06-10",endDate:"2028-06-17",dailyRate:280,billableDays:7,lineTotal:1200,
+    notes:"Published duration price applies. The line total is the rental charge."};
+  const charges={deposit_amount:0,delivery_fee:0,tax_amount:0,total_amount:1200,
+    rental_start_date:line.startDate,rental_end_date:line.endDate,equipment_requested:agreementFixture.items[0].equipmentName};
+  const agreement={...agreementFixture,...charges,quote_amount:1200,items:[{...agreementFixture.items[0],...line}],
+    clause_snapshot:[{...agreementFixture.clause_snapshot[0],category:"ucr_document_v1",body:JSON.stringify(template)}]};
+  const invoice={...invoiceFixture,...charges,subtotal:1200,other_charges_amount:0,balance_due:200,
+    items:[{...invoiceFixture.items[0],...line}]};
+  for (const component of [React.createElement(AgreementPdfDocument,{agreement}),React.createElement(InvoicePdfDocument,{invoice})]) {
+    const pdf=await inspectPdf(await renderToBuffer(component));
+    assert.match(pdf.text,/Published\s+duration\s+price\s+applies/);
+    assert.match(pdf.text,/Rental subtotal\s+\$1,200\.00/);
+    assert.doesNotMatch(pdf.text,/\$1,960\.00/);
+  }
+});
