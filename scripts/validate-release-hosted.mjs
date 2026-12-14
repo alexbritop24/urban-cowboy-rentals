@@ -149,7 +149,8 @@ const rpcCalls = (client) => [
   [
     "Insurance review",
     () =>
-      client.rpc("review_rental_insurance", {
+      client.rpc("review_current_insurance", {
+        expected_insurance_document_id: nilUuid,
         target_rental_request_id: nilUuid,
         verification_status_value: "verified",
         review_note_value: "Synthetic hosted authorization probe",

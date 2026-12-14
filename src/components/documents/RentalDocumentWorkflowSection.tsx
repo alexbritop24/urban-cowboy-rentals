@@ -77,6 +77,7 @@ export default function RentalDocumentWorkflowSection({
   const [licenseIssuingState, setLicenseIssuingState] = useState("");
   const [licenseReviewNote, setLicenseReviewNote] = useState("");
   const [insuranceReviewNote, setInsuranceReviewNote] = useState("");
+  const [openedId, setOpenedId] = useState<Partial<Record<RentalDocumentType,string>>>({});
   const [notice, setNotice] = useState("");
 
   const applyState = (next: RentalDocumentWorkflowState, saved = true) => {
@@ -133,14 +134,18 @@ export default function RentalDocumentWorkflowSection({
     }
   };
 
-  const view = async (documentId: string) => {
+  const view = async (documentId: string, kind: RentalDocumentType) => {
     setBusy("view");
     setNotice("");
+    const opened = window.open("about:blank", "_blank");
     try {
+      if (!opened) { setNotice("Allow pop-ups to view the file."); return; }
+      opened.opener = null;
       const url = await createRentalDocumentViewUrl(documentId);
-      const opened = window.open(url, "_blank", "noopener,noreferrer");
-      if (!opened) setNotice("Allow pop-ups to open the temporary document link.");
+      opened.location.replace(url);
+      setOpenedId(previous=>({...previous,[kind]:documentId}));
     } catch (error) {
+      opened?.close();
       setNotice(errorMessage(error, "Could not open the rental document."));
     } finally {
       setBusy(null);
@@ -180,13 +185,15 @@ export default function RentalDocumentWorkflowSection({
   };
 
   const reviewInsurance = async (status: "verified" | "rejected") => {
-    if (!canReviewInsurance) return;
+    const expectedDocumentId = currentDocuments.get("insurance")?.id;
+    if (!canReviewInsurance || !expectedDocumentId) return;
     setBusy("insurance_review");
     setNotice("");
     try {
       applyState(
         await reviewRentalInsurance(
           rentalRequestId,
+          expectedDocumentId,
           status,
           insuranceReviewNote || null
         )
@@ -207,7 +214,7 @@ export default function RentalDocumentWorkflowSection({
             Customer documents
           </p>
           <p className="mt-2 text-sm text-[#b8a99a]">
-            Private to staff. Upload each file, then review it.
+            Open each file to review it before accepting or rejecting it. You can also upload files for the customer.
           </p>
         </div>
         {(locked || capabilities?.agreementFinalized) && (
@@ -239,7 +246,7 @@ export default function RentalDocumentWorkflowSection({
                   <button
                     type="button"
                     disabled={busy !== null}
-                    onClick={() => void view(current.id)}
+                    onClick={() => void view(current.id, documentType)}
                     className="rounded-full border border-yellow-500/30 px-4 py-2 text-xs font-black uppercase tracking-[0.08em] text-[#fff7ed] disabled:opacity-50"
                   >
                     {busy === "view" ? "Opening..." : "Open current"}
@@ -311,7 +318,7 @@ export default function RentalDocumentWorkflowSection({
               disabled={
                 !canVerifyDriverLicense ||
                 busy !== null ||
-                !currentDocuments.get("driver_license") ||
+                openedId.driver_license !== currentDocuments.get("driver_license")?.id ||
                 licenseIssuingState.trim().toUpperCase() !== "UT"
               }
               onClick={() => void reviewDriverLicense("verified")}
@@ -324,7 +331,7 @@ export default function RentalDocumentWorkflowSection({
               disabled={
                 !canRejectDriverLicense ||
                 busy !== null ||
-                !currentDocuments.get("driver_license") ||
+                openedId.driver_license !== currentDocuments.get("driver_license")?.id ||
                 !/^[A-Za-z]{2}$/.test(licenseIssuingState.trim()) ||
                 !licenseReviewNote.trim()
               }
@@ -353,7 +360,7 @@ export default function RentalDocumentWorkflowSection({
             />
           </label>
           <label className="block text-xs font-black uppercase tracking-[0.1em] text-[#8f8577]">
-            Review note / rejection reason
+            Private review note / rejection reason
             <textarea
               rows={2}
               maxLength={2000}
@@ -410,7 +417,7 @@ export default function RentalDocumentWorkflowSection({
           <div className="flex flex-col gap-2 sm:flex-row">
             <button
               type="button"
-              disabled={!canReviewInsurance || busy !== null || !currentDocuments.get("insurance")}
+              disabled={!canReviewInsurance || busy !== null || openedId.insurance !== currentDocuments.get("insurance")?.id}
               onClick={() => void reviewInsurance("verified")}
               className="rounded-full bg-green-500 px-4 py-2 text-xs font-black uppercase tracking-[0.08em] text-black disabled:opacity-50"
             >
@@ -418,7 +425,7 @@ export default function RentalDocumentWorkflowSection({
             </button>
             <button
               type="button"
-              disabled={!canReviewInsurance || busy !== null || !currentDocuments.get("insurance")}
+              disabled={!canReviewInsurance || busy !== null || openedId.insurance !== currentDocuments.get("insurance")?.id}
               onClick={() => void reviewInsurance("rejected")}
               className="rounded-full border border-red-500/40 px-4 py-2 text-xs font-black uppercase tracking-[0.08em] text-red-300 disabled:opacity-50"
             >
@@ -427,7 +434,7 @@ export default function RentalDocumentWorkflowSection({
           </div>
         </div>
         <label className="mt-4 block text-xs font-black uppercase tracking-[0.1em] text-[#8f8577]">
-          Optional review note
+          Optional private review note
           <textarea
             rows={2}
             maxLength={2000}

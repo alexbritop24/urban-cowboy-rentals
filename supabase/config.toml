@@ -11,3 +11,6 @@ major_version = 17
 
 [functions.rental-documents]
 verify_jwt = true
+
+[functions.customer-rental-documents]
+verify_jwt = true

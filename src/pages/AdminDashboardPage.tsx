@@ -1,3 +1,4 @@
+import {useRentalPerformance} from "../hooks/useRentalPerformance";
 import DeskReadiness from "../components/admin/DeskReadiness";
 import { bookingAlertLabel, type BookingAlert } from "../utils/bookingAlerts";
 import type { QuoteLine } from "../utils/quoteLines";
@@ -44,6 +45,7 @@ interface RentalRequest {
   customer_user_id?: string | null;
   id: string;
   created_at: string;
+  updated_at?: string;
   full_name: string;
   customer_type?: "individual" | "business";
   business_name?: string | null;
@@ -125,6 +127,7 @@ const AdminDashboardPage = () => {
   }, [requestedId, view]);
 
 
+  const [reportRevision, refreshReport] = useState(0);
   const [approvalRevision, refreshApproval] = useState(0);
   const [requests, setRequests] = useState<RentalRequest[]>([]);
   const [requestLoadState, setRequestLoadState] =
@@ -218,6 +221,7 @@ const AdminDashboardPage = () => {
         onSuccess: (data) => {
           if (!lifecycle.current.isMounted) return;
           setRequests(data);
+          refreshReport(n=>n+1);
           setRequestLoadState("ready");
           setRequestLoadError("");
           setIsRefreshingRequests(false);
@@ -320,6 +324,7 @@ const AdminDashboardPage = () => {
 }, [navigate]);
 
   const testRequestIds = useMemo(() => requests.filter(request => request.is_test_data === true).map(request => request.id), [requests]);
+  const totals = useRentalPerformance(requestLoadState==="ready",reportRevision+approvalRevision,new Date(now).toLocaleDateString("en-US",{timeZone:"America/Denver"}));
   const operationalRequests = useMemo(() => operationalDashboardRecords(requests), [requests]);
 
   const request = requestedId ? operationalRequests.find((item) => item.id === requestedId) : undefined;
@@ -354,6 +359,7 @@ const AdminDashboardPage = () => {
           ((period.booked || period.out) && period.end===statusFilter.slice(4)))) ||
         statusFilter === "all" || rentalStage(request.status)?.key === statusFilter;
       const matchesTask = taskFilter === "all" ||
+        (taskFilter === "documents" && totals?.reviews.includes(request.id)) ||
         (taskFilter === "history_review" && needsRecordReview(request, now)) ||
         (taskFilter === "contact" && needsContact(request, now)) ||
         (taskFilter === "price_review" && request.status === "new" &&
@@ -374,7 +380,7 @@ const AdminDashboardPage = () => {
       const key = sort === "start" ? "start" : "end";
       return (schedule(a,now)[key] || "zz").localeCompare(schedule(b,now)[key] || "zz");
     });
-  }, [operationalRequests, searchTerm, statusFilter, taskFilter, paymentFilter, priorityFilter, now, sort]);
+  }, [operationalRequests, searchTerm, statusFilter, taskFilter, paymentFilter, priorityFilter, now, sort, totals]);
 
   const choose = (key: string) => {
     setSearchTerm("");
@@ -522,6 +528,7 @@ const hasDateConflict = (
         return;
       }
       setRequests(items => items.map(item => item.id === current.id ? { ...item, status } : item));
+      refreshReport(n=>n+1);
       setAdminNotice("Status saved. No customer message was sent. Follow up manually.");
     } catch {
       setAdminNotice("Could not confirm the save. Refresh before retrying.");
@@ -629,13 +636,13 @@ const hasDateConflict = (
               {isCreating && <h1 className="text-2xl font-bold">New rental request</h1>}
               <DeskReadiness warning={listWarning} />
               {!requestedId && !view && requestLoadState==="ready" &&
-                <DeskOverview requests={operationalRequests} now={now} filter={statusFilter} choose={choose}
+                <DeskOverview totals={totals} review={()=>{choose("all");setTaskFilter("documents");queueHeading.current?.focus();}} requests={operationalRequests} now={now} filter={statusFilter} choose={choose}
                   offset={offset} move={n=>{setOffset(n); if(statusFilter.startsWith("day:")) setStatusFilter("all");}}/>}
             </div>
             {view === "fleet" || view === "balances" ? <OperatorTools view={view} now={now}/> : view === "settings" || view === "equipment" ? <EquipmentPricing key={view} editing={view === "settings"} /> :
               view === "agreements" || view === "invoices" || view === "reports" ? <DocumentWorkspace key={view} view={view} now={now}/> :
               view === "customers" ? (
-              requestLoadState === "loading" ? <p role="status" className="mt-5 text-[#fff7ed]">Loading customers…</p> : requestLoadError ? <div role="alert" className="mt-5 text-[#fff7ed]">{requestLoadError}<button className="ml-3 underline" onClick={() => void fetchRequests()}>Retry</button></div> : <CustomerDirectory requests={operationalRequests} onChanged={() => void fetchRequests()} />
+              requestLoadState === "loading" ? <p role="status" className="mt-5 text-[#fff7ed]">Loading customers…</p> : requestLoadError ? <div role="alert" className="mt-5 text-[#fff7ed]">{requestLoadError}<button className="ml-3 underline" onClick={() => void fetchRequests()}>Retry</button></div> : <CustomerDirectory counts={totals?.customers} requests={operationalRequests} onChanged={() => void fetchRequests()} />
             ) : <>
             {view === "rentals" && <div className="uc-title mb-6"><h1>Rentals</h1><Link to="/admin?request=new">+ New rental</Link></div>}
             {requestedId && (
@@ -694,6 +701,7 @@ const hasDateConflict = (
                     </select>
                     <select aria-label="Follow-up" value={taskFilter} onChange={e => setTaskFilter(e.target.value)} className={queueControlClass}>
                       <option value="all">All tasks</option>
+                      <option value="documents">Review documents ({totals?.reviews.length??"—"})</option>
                       <option value="contact">Check contact ({operationalRequests.filter(row => needsContact(row, now)).length})</option>
                       <option value="history_review">Review past requests ({operationalRequests.filter(row => needsRecordReview(row, now)).length})</option>
                       <option value="price_review">Needs price review</option>
@@ -751,7 +759,11 @@ const hasDateConflict = (
                   </button>
                 </div>
               ) : request ? (
-                <RentalWorkspace key={request.id} revision={approvalRevision} request={request} now={now}
+                <RentalWorkspace key={request.id}
+                  lifetime={totals && (request.customer_user_id || request.customer_id)
+                    ? totals.customers[request.customer_user_id ? "account:"+request.customer_user_id : "contact:"+request.customer_id] ?? 0
+                    : undefined}
+                  openDocuments={searchParams.get("panel")==="documents"} revision={approvalRevision} request={request} now={now}
                   updating={updatingId === request.id}
                   onChangeStatus={status => void changeStatus(request, status)}
                   onRefresh={() => void fetchRequests()}
@@ -798,7 +810,7 @@ const hasDateConflict = (
                   documents={
                         <RentalDocumentWorkflowSection
                           rentalRequestId={request.id}
-                          lifecycleRevision={request.approval_status}
+                          lifecycleRevision={request.approval_status+":"+request.updated_at}
                           onSaved={() => refreshApproval(n=>n+1)}
                         />
                   }
@@ -973,7 +985,7 @@ const hasDateConflict = (
               ) : filteredRequests.length === 0 ? (
                 <p className="text-[#d3c6b8]">No requests match the current filters.</p>
               ) : (
-                <RentalRequestQueue requests={filteredRequests} now={now} />
+                <RentalRequestQueue reviewDocuments={taskFilter==="documents"} requests={filteredRequests} now={now} />
               )}
             </div>
 

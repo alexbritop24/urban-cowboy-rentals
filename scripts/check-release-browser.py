@@ -61,6 +61,7 @@ def check(browser, dist, multi):
     fail_history=False
     approval_mode="waiting"
     history_pages=[]
+    pending_proof=False
     def intercept(route):
         req = route.request
         path = urlparse(req.url).path
@@ -89,11 +90,24 @@ def check(browser, dist, multi):
             assert req.post_data_json=={"target_rental_agreement_id":"a6"}
             invoices.append(dict(invoices[4],id="newdraft",rental_agreement_id="a6",rental_request_id=leases[6]["rental_request_id"],customer_name="Valley Stone",invoice_number="INV-2027-000110"))
             data="newdraft"
+        elif path.endswith("/get_rental_performance"):
+            data=dict(today="2027-05-02",lifetime=186,ytd=42,previous=34,estimated=0,undated=0,
+                      years={"2027":42,"2026":98,"2025":46},customers={"account:mock":4},reviews=[ROW["id"]])
         elif path.endswith("/get_rental_rates"):
             data = [dict(equipment_id="bobcat-t550-skid-steer", equipment_name=ITEM,
                          daily_rate=280, rates=[dict(label="1 Day", price=280), dict(label="1 Week", price=1200)]),
                     dict(equipment_id="scissor-lift",equipment_name="Electric Scissor Lift",daily_rate=140,
                          rates=[dict(label="1 Day",price=140)])]
+        elif path.endswith("/rental_documents") and pending_proof:
+            data=[dict(id="10000000-0000-4000-a000-000000000007",rental_request_id=ROW["id"],
+                       document_type="insurance",original_filename="insurance.pdf",mime_type="application/pdf",
+                       size_bytes=512,uploaded_by="synthetic",uploaded_at="2027-05-02T16:00Z",
+                       created_at="2027-05-02T16:00Z",is_current=True)]
+        elif path.endswith("/rental-documents"):
+            data=dict(signedUrl=WEB+"/synthetic")
+        elif path.endswith("/review_current_insurance"):
+            assert req.post_data_json["expected_insurance_document_id"]=="10000000-0000-4000-a000-000000000007"
+            data="10000000-0000-4000-a000-000000000007"
         elif path.endswith("/get_rental_document_workflow_capabilities"):
             data=dict(agreementFinalized=False, approvalStatus="pending",canUploadOrReplaceDocuments=True,
                       canReviewInsurance=True,canVerifyDriverLicense=True,canRejectDriverLicense=True)
@@ -142,7 +156,7 @@ def check(browser, dist, multi):
             if "booking_alerts(" in unquote(req.url):
                 data.append(dict(ROW, id="past-check", full_name="Past booking", rental_start_date="2027-04-09", rental_end_date="2027-04-10", return_date="2027-04-10T16:00Z",
                                  rental_request_items=[], status="quote_sent"))
-                data[0] = dict(ROW, quote_amount=840, deposit_status="not_required",
+                data[0] = dict(ROW, customer_user_id="mock",quote_amount=840, deposit_status="not_required",
                     pickup_date="2027-05-02T16:00Z",return_date="2027-05-04T16:00Z",rental_end_date="2027-05-04",
                     availability_status="available",
                     booking_alerts=dict(event_id="test",state="unknown",http_status=503,attempts=1),
@@ -225,6 +239,12 @@ def check(browser, dist, multi):
         page.goto(WEB + "/admin")
         print("Checking", page.url, flush=True)
         expect(body).to_contain_text("Quote $840.00")
+        report=page.get_by_role("region",name="Completed rentals")
+        expect(report).to_contain_text("186 lifetime rentals")
+        expect(report).to_contain_text("8 more vs. 34 in 2026")
+        page.get_by_label("Rental year").select_option("2026")
+        expect(report).to_contain_text("98 completed")
+        page.get_by_label("Rental year").select_option("2027")
         for width in [1440, 1111, 1024, 951, 768, 741, 320, 375]:
             page.set_viewport_size({"width": width, "height": 980})
             assert page.evaluate("document.body.scrollWidth <= innerWidth")
@@ -300,6 +320,25 @@ def check(browser, dist, multi):
         page.get_by_label("Follow-up", exact=True).select_option("price_review")
         expect(body).to_contain_text("Riley Brooks")
         expect(body).not_to_contain_text("Morgan Reed")
+        pending_proof=True
+        report.get_by_role("button",name="Review documents (1)").click()
+        expect(sorted_rows).to_have_count(1)
+        sorted_rows.first.get_by_role("link").click()
+        expect(page.locator("#workspace-documents")).to_be_visible()
+        expect(body).to_contain_text("4 lifetime rentals")
+        proof=page.locator("#workspace-documents")
+        accept=proof.get_by_role("button",name="Verify",exact=True)
+        expect(accept).to_be_disabled()
+        with context.expect_page() as opened:
+            proof.get_by_role("button",name="Open current").click()
+        expect(accept).to_be_enabled()
+        opened.value.close()
+        capture("proof")
+        accept.click()
+        expect(proof).to_contain_text("Insurance marked verified.")
+        pending_proof=False
+        page.goto(WEB + "/admin?view=customers")
+        expect(body).to_contain_text("4 lifetime rentals")
         page.goto(WEB + "/admin?request=" + ROW["id"])
         print("Checking", page.url, flush=True)
         def section(label):

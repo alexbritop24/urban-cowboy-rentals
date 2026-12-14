@@ -1101,8 +1101,9 @@ export type Database = {
         };
         Returns: string;
       };
-      review_rental_insurance: {
+      review_current_insurance: {
         Args: {
+          expected_insurance_document_id: string;
           target_rental_request_id: string;
           verification_status_value: string;
           review_note_value?: string | null;

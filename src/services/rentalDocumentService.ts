@@ -51,7 +51,8 @@ export const reviewRentalDriverLicense = (
 
 export const reviewRentalInsurance = (
   rentalRequestId: string,
+  expectedInsuranceDocumentId: string,
   status: "verified" | "rejected",
   note: string | null
 ): Promise<RentalDocumentWorkflowState> =>
-  workflow.reviewInsurance({ rentalRequestId, status, note });
+  workflow.reviewInsurance({ rentalRequestId, expectedInsuranceDocumentId, status, note });

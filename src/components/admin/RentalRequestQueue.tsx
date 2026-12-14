@@ -20,9 +20,11 @@ const short = (value: string, year: boolean) =>
   });
 export default function RentalRequestQueue({
   requests,
+  reviewDocuments,
   now,
 }: {
   requests: DeskRental[];
+  reviewDocuments?: boolean;
   now: number;
 }) {
   const thisYear = localDay(new Date(now).toISOString()).slice(0, 4);
@@ -48,7 +50,7 @@ export default function RentalRequestQueue({
             <li key={r.id}>
               <Link
                 className="uc-row"
-                to={"/admin?request=" + encodeURIComponent(r.id)}
+                to={"/admin?request=" + encodeURIComponent(r.id) + (reviewDocuments ? "&panel=documents" : "")}
               >
                 <div className="uc-equipment">
                   {image ? (
@@ -100,7 +102,7 @@ export default function RentalRequestQueue({
                 </div>
                 <div className="uc-action">
                   <div>
-                    {needsRecordReview(r, now)
+                    {reviewDocuments ? "Review documents" : needsRecordReview(r, now)
                       ? "Review past request"
                       : nextAction(r, now)}
                     {needsContact(r, now) && <small>Check contact</small>}

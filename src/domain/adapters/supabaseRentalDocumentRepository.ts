@@ -15,7 +15,7 @@ type DatabaseRow = Record<string, unknown>;
 type RegisterDocumentArgs =
   Database["public"]["Functions"]["register_rental_document"]["Args"];
 type ReviewInsuranceArgs =
-  Database["public"]["Functions"]["review_rental_insurance"]["Args"];
+  Database["public"]["Functions"]["review_current_insurance"]["Args"];
 type ReviewDriverLicenseArgs =
   Database["public"]["Functions"]["review_rental_driver_license"]["Args"];
 type WorkflowCapabilitiesArgs =
@@ -210,11 +210,12 @@ export const createSupabaseRentalDocumentRepository = (
 
   async reviewInsurance(command) {
     const args = {
+      expected_insurance_document_id: command.expectedInsuranceDocumentId,
       target_rental_request_id: command.rentalRequestId,
       verification_status_value: command.status,
       review_note_value: command.note,
     } satisfies ReviewInsuranceArgs;
-    const { error } = await client.rpc("review_rental_insurance", args);
+    const { error } = await client.rpc("review_current_insurance", args);
     if (error) throw error;
   },
 });

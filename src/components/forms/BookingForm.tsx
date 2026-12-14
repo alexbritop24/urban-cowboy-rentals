@@ -3,8 +3,9 @@ import { publishedPrice } from "../../domain/pricing/publishedRates";
 import { formatDocumentCurrency } from "../../utils/documentPresentation";
 import RentalRate from "../equipment/RentalRate";
 import { CalendarDays, ChevronDown, Package, UserRound } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {loadContact,type RenterContact} from "../../services/renterProfile";
+import { Link, useSearchParams } from "react-router-dom";
 
 import { getBookableEquipment } from "../../data/equipmentSelectors";
 import { publicSupabase, supabase } from "../../lib/supabase";
@@ -40,7 +41,7 @@ const selectIconClass = "pointer-events-none absolute right-3 top-1/2 -translate
 const sectionTitleClass = "flex items-center gap-2 text-lg font-bold";
 const gridClass = "grid grid-cols-1 gap-4 sm:grid-cols-2";
 
-export const RentalRequestForm = ({ onCreated }: { onCreated?: (id: string) => Promise<void> }) => {
+export const RentalRequestForm = ({ onCreated, contact }: { contact?: RenterContact; onCreated?: (id: string) => Promise<void> }) => {
   const [searchParams] = useSearchParams();
 
   const equipmentQuery = searchParams.get("equipment");
@@ -55,6 +56,7 @@ export const RentalRequestForm = ({ onCreated }: { onCreated?: (id: string) => P
 
   const [formData, setFormData] = useState({
     ...initialFormState,
+    ...contact,
     equipmentRequested: defaultEquipment,
   });
 
@@ -532,11 +534,39 @@ export const RentalRequestForm = ({ onCreated }: { onCreated?: (id: string) => P
   );
 };
 
-const BookingForm = () =>
-  applicationFeatureFlags.multiItemRentalRequests ? (
-    <MultiItemBookingForm />
-  ) : (
-    <RentalRequestForm />
-  );
+const BookingForm = () => {
+  const [params] = useSearchParams();
+  const [account, setAccount] = useState<{ id: string; contact?: RenterContact }>();
+  useEffect(() => {
+    let active = true;
+    let last: string | undefined;
+    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+      const user = session?.user;
+      const id = user?.id ?? "guest";
+      if (!active || last === id) return;
+      last = id;
+      if (!user) { setAccount({ id }); return; }
+      setAccount(undefined);
+      // Leave the auth callback before starting another authenticated request.
+      setTimeout(async () => {
+        const result = await loadContact(user).catch(() => null);
+        if (active && last === id) setAccount({ id, contact: result?.contact });
+      }, 0);
+    });
+    return () => { active = false; data.subscription.unsubscribe(); };
+  }, []);
+  if (!account) return <p role="status">Loading request…</p>;
+  const equipment = params.get("equipment");
+  const next = equipment ? "?equipment=" + encodeURIComponent(equipment) : "";
+  return <>
+    <p className="mb-4 text-sm text-stone-300">
+      {account.id === "guest" ? <><Link className="text-amber-300 underline" to={"/account"+next}>Sign in</Link> to use saved details or continue as a guest.</> :
+        <>Review your details before submitting. <Link className="text-amber-300 underline" to="/account?tab=profile">Edit saved details</Link></>}
+    </p>
+    {applicationFeatureFlags.multiItemRentalRequests ?
+      <MultiItemBookingForm key={account.id} contact={account.contact}/> :
+      <RentalRequestForm key={account.id} contact={account.contact}/>}
+  </>;
+};
 
 export default BookingForm;

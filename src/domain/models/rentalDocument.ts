@@ -73,6 +73,7 @@ export interface UploadRentalDocumentCommand {
 }
 
 export interface ReviewRentalInsuranceCommand {
+  expectedInsuranceDocumentId: string;
   rentalRequestId: string;
   status: Exclude<InsuranceVerificationStatus, "pending">;
   note: string | null;

@@ -42,15 +42,15 @@ function AccountLink({ customerId, email, linked, onLinked }: { customerId: stri
     {message && <p role="status" className="text-sm">{message}</p>}
   </form>;
 }
-export default function CustomerDirectory({ requests, onChanged }: { requests: readonly CustomerRental[]; onChanged: () => void }) {
+export default function CustomerDirectory({ counts, requests, onChanged }: { counts?: Record<string,number>; requests: readonly CustomerRental[]; onChanged: () => void }) {
   const [search, setSearch] = useState("");
   const customers = useMemo(() => {
     const groups = new Map<string, CustomerRental[]>();
     for (const request of requests) {
-      const key = request.customer_id || JSON.stringify([request.full_name, request.email, request.phone, request.business_name]);
+      const key = request.customer_user_id ? "account:"+request.customer_user_id : request.customer_id ? "contact:"+request.customer_id : JSON.stringify([request.full_name, request.email, request.phone, request.business_name]);
       groups.set(key, [...(groups.get(key) ?? []), request]);
     }
-    return [...groups.entries()].filter(([, rentals]) => [rentals[0].full_name, rentals[0].email, rentals[0].phone, rentals[0].business_name].join(" ").toLowerCase().includes(search.trim().toLowerCase()));
+    return [...groups.entries()].filter(([, rentals]) => rentals.flatMap(r=>[r.full_name,r.email,r.phone,r.business_name]).join(" ").toLowerCase().includes(search.trim().toLowerCase()));
   }, [requests, search]);
   return <section className="mt-6 space-y-4 text-[#fff7ed]">
     <h1 className="text-2xl font-bold">Customers</h1>
@@ -59,7 +59,7 @@ export default function CustomerDirectory({ requests, onChanged }: { requests: r
     {customers.map(([key, rentals]) => {
       const customer = rentals[0];
       return <details key={key} className="rounded-xl border border-[#514337] bg-[#1c1915] p-5">
-        <summary className="cursor-pointer"><strong>{customer.business_name || customer.full_name}</strong><span className="ml-3 text-sm text-[#d3c6b8]">{rentals.length} {rentals.length === 1 ? "request" : "requests"} · {rentals.filter(rental => rental.status === "completed").length} completed rentals</span></summary>
+        <summary className="cursor-pointer"><strong>{customer.business_name || customer.full_name}</strong><span className="ml-3 text-sm text-[#d3c6b8]">{rentals.length} {rentals.length === 1 ? "request" : "requests"} · {counts && (customer.customer_id||customer.customer_user_id) ? (counts[key]??0)+" lifetime rentals" : rentals.filter(rental => rental.status === "completed").length+" completed in this list"}</span></summary>
         <p className="mt-3 break-words text-sm">{customer.full_name} · {customer.phone} · {customer.email}</p>
         <ul className="mt-4 space-y-3">
           {rentals.map(rental => <li key={rental.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-[#514337] pt-3 text-sm">

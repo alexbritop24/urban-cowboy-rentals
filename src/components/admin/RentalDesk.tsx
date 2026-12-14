@@ -1,3 +1,5 @@
+import {PerformanceStrip} from "./PerformanceStrip";
+import type {PerformanceTotals} from "../../hooks/useRentalPerformance";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -142,6 +144,7 @@ const metrics: [
 ];
 
 export function DeskOverview({
+  totals, review,
   requests,
   now,
   filter,
@@ -149,6 +152,8 @@ export function DeskOverview({
   offset,
   move,
 }: {
+  totals?:PerformanceTotals|null;
+  review:()=>void;
   requests: DeskRental[];
   now: number;
   filter: string;
@@ -188,6 +193,7 @@ export function DeskOverview({
           New rental
         </Link>
       </div>
+      <PerformanceStrip totals={totals} review={review}/>
       <div className="uc-metrics">
         {metrics.map(([key, label, Icon]) => {
           const count = rows.filter((row) => row[key]).length;

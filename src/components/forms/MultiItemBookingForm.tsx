@@ -1,3 +1,4 @@
+import type { RenterContact } from "../../services/renterProfile";
 import { useRentalPrices } from "../../hooks/useRentalPrices";
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -24,23 +25,26 @@ import BookingSuccess from "./BookingSuccess";
 
 const catalogOptions = getRentalRequestEquipmentOptions();
 
-export default function MultiItemBookingForm() {
+export default function MultiItemBookingForm({contact}: {contact?: RenterContact}) {
   const [searchParams] = useSearchParams();
-  const initialEquipmentId = searchParams.get("equipment") ?? "";
-  const [customerType, setCustomerType] = useState<CustomerType>("individual");
-  const [fullName, setFullName] = useState("");
-  const [businessName, setBusinessName] = useState("");
-  const [phone, setPhone] = useState("");
-  const [email, setEmail] = useState("");
+  const requested = searchParams.getAll("equipment").slice(0, 25);
+  const quantities = searchParams.getAll("quantity");
+  const [customerType, setCustomerType] = useState<CustomerType>(contact?.customerType ?? "individual");
+  const [fullName, setFullName] = useState(contact?.fullName ?? "");
+  const [businessName, setBusinessName] = useState(contact?.businessName ?? "");
+  const [phone, setPhone] = useState(contact?.phone ?? "");
+  const [email, setEmail] = useState(contact?.email ?? "");
   const [fulfillmentType, setFulfillmentType] = useState<"Pickup" | "Delivery">(
     "Pickup"
   );
   const [projectType, setProjectType] = useState("");
   const [notes, setNotes] = useState("");
   const [agreementAccepted, setAgreementAccepted] = useState(false);
-  const [items, setItems] = useState<RentalRequestItemDraft[]>(() => [
-    createRentalRequestDraftItem(initialEquipmentId),
-  ]);
+  const [items, setItems] = useState<RentalRequestItemDraft[]>(() =>
+    (requested.length ? requested : [""]).map((id, i) => {
+      const quantity = Number(quantities[i]);
+      return { ...createRentalRequestDraftItem(id), quantity: Number.isSafeInteger(quantity) && quantity > 0 && quantity <= 100 ? quantity : 1 };
+    }));
   const [issues, setIssues] = useState<DomainValidationIssue[]>([]);
   const [submissionError, setSubmissionError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);

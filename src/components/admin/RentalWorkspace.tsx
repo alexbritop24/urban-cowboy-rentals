@@ -39,6 +39,8 @@ const activity: Record<string, string> = {
 };
 
 interface Props {
+  openDocuments?: boolean;
+  lifetime?: number;
   request: DeskRental & {
     email: string;
     phone: string;
@@ -67,6 +69,8 @@ function rentalDate(instant: string | null | undefined, date: string | null) {
 
 export default function RentalWorkspace({
   request: r,
+  openDocuments,
+  lifetime,
   now,
   revision,
   updating,
@@ -79,7 +83,7 @@ export default function RentalWorkspace({
   agreement,
   staff,
 }: Props) {
-  const [panel, setPanel] = useState<Panel>("status");
+  const [panel, setPanel] = useState<Panel>(openDocuments ? "documents" : "status");
   const [check, setCheck] = useState<Checklist | null>(null);
   const [attempt, refresh] = useState(0);
   const [target, message] = guideStep(r, check);
@@ -141,6 +145,7 @@ export default function RentalWorkspace({
           <p>
             {r.business_name && r.business_name + " · "}
             {r.full_name}
+            {lifetime !== undefined && <> · {lifetime} lifetime {lifetime === 1 ? "rental" : "rentals"}</>}
             {r.phone && (
               <>
                 {" "}

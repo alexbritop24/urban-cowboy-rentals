@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import {
   createDatabase, createRequest, callStaffRpc, setRole, resetRole, isoDaysFromNow,
-  createAgreement, acceptAgreement, registerDocument, reviewLicense, reviewInsurance,
+  createAgreement, acceptAgreement, registerDocument, reviewLicense,
   finalizeAgreement, expectDatabaseError, getChecklist,
 } from "./rental-fixtures.mjs";
 
@@ -22,6 +22,9 @@ const currentDatabase = async (t, octoberTerms = false) => {
   if (octoberTerms) await db.exec(await readFile(new URL("../../supabase/operations/activate-approved-equipment-lease.sql", import.meta.url), "utf8"));
   return db;
 };
+
+const reviewInsurance = (db,id) => callStaffRpc(db,
+  "select public.review_current_insurance($1,(select id from rental_documents where rental_request_id=$1 and is_current and document_type='insurance'),'verified',null)",[id]);
 
 const issue = async (db, id, deposit = 0) => {
   const staff = (sql, args) => callStaffRpc(db, sql, args);
@@ -95,10 +98,36 @@ test("latest migrations preserve a weekly price through acceptance, receipt retr
   await expectDatabaseError(() => move("completed"),"invalid rental transition");
   await move("returned");
   await move("completed");
+  const perf=async()=> (await staff("select get_rental_performance() as data",[])).rows[0].data;
+  const counts=await perf();
+  assert.equal(counts.lifetime,1);
+  assert.equal(counts.ytd,1);
+  assert.equal(counts.years[counts.today.slice(0,4)],1);
+  assert.equal(counts.customers["contact:"+(await header()).customer_id],1);
+  await db.query("update rental_activity set created_at=date_trunc('year',now() at time zone 'America/Denver') at time zone 'America/Denver' - interval '1 second' where rental_request_id=$1 and event_type='rental_completed'",[id]);
+  assert.equal((await perf()).ytd,0);
+  assert.equal((await perf()).years[Number(counts.today.slice(0,4))-1],1);
+  await staff("update rental_requests set is_test_data=true where id=$1");
+  assert.equal((await perf()).lifetime,0);
+  await staff("update rental_requests set is_test_data=false where id=$1");
   await expectDatabaseError(() => move("new"),"invalid rental transition");
   const events=(await staff("select event_type,status from rental_activity where rental_request_id=$1")).rows;
   assert.equal(events.filter(r=>r.event_type==="rental_completed").length,1);
   assert.ok(events.every(r=>r.status==="recorded"));
+  const account=randomUUID();
+  await db.query("insert into auth.users values($1,'linked@example.test',now())",[account]);
+  await staff("select link_rental_customer_account($1,'linked@example.test')",[(await header()).customer_id]);
+  assert.equal((await perf()).customers["account:"+account],1);
+  await setRole(db,"authenticated",{sub:account});
+  const rentals=(await db.query("select get_my_rentals() as data")).rows[0].data;
+  assert.equal(rentals.filter(r=>r.status==="completed").length,1);
+  assert.equal(rentals[0].items[0].id,"bobcat-t550-skid-steer");
+  await resetRole(db);
+  await db.query("update rental_activity set created_at=(date_trunc('year',now() at time zone 'America/Denver')-interval '1 year') at time zone 'America/Denver' where rental_request_id=$1 and event_type='rental_completed'",[id]);
+  assert.equal((await perf()).previous,1);
+  await db.query("delete from rental_activity where rental_request_id=$1 and event_type='rental_completed'",[id]);
+  assert.equal((await perf()).undated,1);
+  assert.equal((await perf()).lifetime,1);
 });
 
 test("activity is staff read-only, phone quotes survive issuance and deposit reconciliation", async t => {
@@ -331,4 +360,70 @@ test("evening bookings retain Utah dates on a UTC database through item edits, l
   const day=isoDaysFromNow(60).slice(0,10);
   assert.deepEqual(dates,{pickup:day,commencement:day,expiration:isoDaysFromNow(61).slice(0,10),billed:day});
   assert.equal((await db.query("show timezone")).rows[0].TimeZone,"UTC");
+});
+
+test("portal isolates profiles and documents and rechecks each replacement before staff review", async t => {
+  const db=await currentDatabase(t);
+  const id=await createRequest(db,"Portal");
+  const owner=randomUUID(), other=randomUUID();
+  await db.query("insert into auth.users values ($1,'mine@example.test',now()),($2,'other@example.test',now())",[owner,other]);
+  await db.query("update rental_requests set customer_user_id=$1 where id=$2",[owner,id]);
+  const asUser=async actor=>setRole(db,"authenticated",{sub:actor});
+  const history=async()=> (await db.query("select get_my_rentals() as data")).rows[0].data;
+  const profile=async()=> (await db.query("select get_my_renter_profile() as data")).rows[0].data;
+  const stats=async()=> (await callStaffRpc(db,"select get_rental_performance() as data",[])).rows[0].data;
+  const register=async (actor,kind="driver_license")=>{
+    const path=id+"/"+kind+"/"+randomUUID()+".pdf";
+    await db.query(`insert into storage.objects(bucket_id,name,metadata)
+       values ('rental-documents',$1,'{"size":5,"mimetype":"application/pdf"}')`,[path]);
+    await setRole(db,"service_role");
+    try {
+      return (await db.query("select register_customer_rental_document($1,$2,$3,$4,'application/pdf',5) as id",[actor,id,kind,path])).rows[0].id;
+    } finally { await resetRole(db); }
+  };
+  await asUser(owner);
+  await db.query("select save_my_renter_profile('Test Renter','(801) 555-0100','')");
+  assert.equal((await profile()).phone,"8015550100");
+  assert.equal((await history())[0].documents,null);
+  await expectDatabaseError(()=>db.query("select get_rental_performance()"),"staff");
+  await expectDatabaseError(()=>db.query("select register_customer_rental_document($1,$2,'insurance','file','application/pdf',5)",[owner,id]),"permission denied");
+  await resetRole(db);
+  await expectDatabaseError(()=>register(owner),"unavailable");
+  await callStaffRpc(db,"update rental_requests set status='quote_sent' where id=$1",[id]);
+  await asUser(other);
+  assert.deepEqual(await history(),[]);
+  assert.equal(await profile(),null);
+  assert.equal((await db.query("select get_my_document_slots($1) as data",[id])).rows[0].data,null);
+  await resetRole(db);
+  await expectDatabaseError(()=>register(other),"unavailable");
+  await db.query("update auth.users set email_confirmed_at=null where id=$1",[owner]);
+  await expectDatabaseError(()=>register(owner),"unavailable");
+  await asUser(owner);
+  assert.deepEqual(await history(),[]);
+  await expectDatabaseError(()=>db.query("select save_my_renter_profile('Test','8015550100',null)"),"Verify");
+  await resetRole(db);
+  await db.query("update auth.users set email_confirmed_at=now() where id=$1",[owner]);
+  const first=await register(owner);
+  await expectDatabaseError(()=>register(owner),"unavailable");
+  assert.deepEqual((await stats()).reviews,[id]);
+  await reviewLicense(db,id,first,"rejected","UT","Private note");
+  await asUser(owner);
+  const [r]=await history();
+  assert.deepEqual(r.documents.driver_license,{canUpload:true,state:"rejected"});
+  assert.ok(!JSON.stringify(r).includes("Private note"));
+  await resetRole(db);
+  const replacement=await register(owner);
+  await reviewLicense(db,id,replacement,"verified","UT","Verified");
+  await expectDatabaseError(()=>register(owner),"unavailable");
+  await register(owner,"insurance");
+  await expectDatabaseError(()=>callStaffRpc(db,"select review_current_insurance($1,$2,'verified',null)",[id,first]),"Insurance changed");
+  await reviewInsurance(db,id);
+  assert.deepEqual((await stats()).reviews,[]);
+  assert.equal((await stats()).lifetime,0);
+  await callStaffRpc(db,"update rental_requests set status='cancelled' where id=$1",[id]);
+  await expectDatabaseError(()=>register(owner),"unavailable");
+  assert.equal((await stats()).lifetime,0);
+  await callStaffRpc(db,"update rental_requests set is_test_data=true where id=$1",[id]);
+  await asUser(owner);
+  assert.deepEqual(await history(),[]);
 });

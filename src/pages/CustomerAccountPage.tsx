@@ -66,7 +66,7 @@ export default function CustomerAccountPage() {
           catch { setError("Could not sign out. Try again."); }
           finally { setBusy(false); }
         }}>Sign out</button></div>
-        <CustomerRentals key={session.user.id} userId={session.user.id} />
+        <CustomerRentals key={session.user.id} user={session.user} />
       </> : <>
         {!reset && <div className="mt-5 flex flex-wrap gap-3">
           {([['signin', 'Sign in'], ['signup', 'Create account'], ['forgot', 'Forgot password']] as const).map(([value, label]) => <button key={value} aria-pressed={mode === value} className="rounded-lg border border-[#786655] px-3 py-2 aria-pressed:bg-[#f4b000]/15" onClick={() => { setMode(value); setError(""); setMessage(""); setPassword(""); }}>{label}</button>)}
