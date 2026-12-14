@@ -1,4 +1,3 @@
-import { bookingAlertLabel } from "../../utils/bookingAlerts";
 import { ChevronRight, Package } from "lucide-react";
 import { Link } from "react-router-dom";
 import { equipmentPhotos } from "./equipmentPhotos";
@@ -8,6 +7,7 @@ import {
   localDay,
   nextAction,
   schedule,
+  stageLabel,
   type DeskRental,
 } from "../../utils/rentalDesk";
 import { needsContact, needsRecordReview } from "../../utils/requestContact";
@@ -31,7 +31,7 @@ export default function RentalRequestQueue({
       <div className="uc-row uc-head" aria-hidden="true">
         <span>Customer & equipment</span>
         <span>Rental period</span>
-        <span>Status</span>
+        <span>Stage</span>
         <span>Payment</span>
         <span>Next action</span>
       </div>
@@ -79,8 +79,9 @@ export default function RentalRequestQueue({
                             : "other"
                     }
                   >
-                    {late ? "Overdue" : out ? "On rent" : status}
+                    {stageLabel(r.status)}
                   </span>
+                  {late && <small className="uc-warn">Overdue</small>}
                   {["urgent", "high"].includes(r.priority ?? "") && (
                     <small className="uc-warn">{r.priority} priority</small>
                   )}
@@ -99,11 +100,10 @@ export default function RentalRequestQueue({
                 </div>
                 <div className="uc-action">
                   <div>
-                    {needsRecordReview(r, now) ? "Review past request" : nextAction(r, now)}
-                    {needsContact(r, now) && <small>Check customer contact</small>}
-                    {needsContact(r, now) && r.booking_alerts && (
-                      <small className="uc-warn">{bookingAlertLabel(r.booking_alerts, now)}</small>
-                    )}
+                    {needsRecordReview(r, now)
+                      ? "Review past request"
+                      : nextAction(r, now)}
+                    {needsContact(r, now) && <small>Check contact</small>}
                   </div>
                   <ChevronRight size={16} />
                 </div>

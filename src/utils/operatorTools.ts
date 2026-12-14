@@ -150,7 +150,7 @@ export function buildFleet(
 export function guideStep(
   r: DeskRental,
   check: RentalApprovalChecklist | null,
-) {
+): ["status" | "approval" | "quote" | "documents" | "agreement", string] {
   if (["cancelled", "completed"].includes(r.status || ""))
     return ["status", "Review the closed rental and its records."];
   if (["returned", "inspection"].includes(r.status || ""))
@@ -164,10 +164,7 @@ export function guideStep(
       "Confirm physical return before marking this rental returned.",
     ];
   if (!check || check.rentalRequestId !== r.id)
-    return [
-      "approval",
-      "Review the approval checklist. Requirements have not been verified.",
-    ];
+    return ["approval", "Check requirements before releasing equipment."];
   const passed = (key: string) =>
     check.checks.some((c) => c.key === key && c.state === "pass");
   if (
@@ -180,6 +177,23 @@ export function guideStep(
       "Check equipment, dates and availability before quoting.",
     ];
   if (
+    check.approvalState === "approved" &&
+    r.approval_status === "approved" &&
+    ["new", "quote_sent", "deposit_pending"].includes(r.status ?? "") &&
+    [
+      "driver_license",
+      "driver_license_verification",
+      "insurance",
+      "insurance_verification",
+      "card_authorization",
+      "acceptance",
+      "agreement_final",
+      "payment_requirement",
+      "final_availability",
+    ].every(passed)
+  )
+    return ["status", "Confirm the booking before pickup or delivery."];
+  if (
     r.status === "new" &&
     (!r.quote_amount ||
       !["manual", "published"].includes(r.pricing_basis ?? ""))
@@ -188,7 +202,7 @@ export function guideStep(
   if (r.status === "new")
     return [
       "quote",
-      "Review the price, send the quote once and record its status.",
+      "Review the price and send the quote once from your email app.",
     ];
   if (
     ![
@@ -202,7 +216,7 @@ export function guideStep(
   if (!["acceptance", "card_authorization", "agreement_final"].every(passed))
     return [
       "agreement",
-      "Check the charges and terms. Record acceptance and card authorization before finalizing.",
+      "Review the agreement and record acceptance and card authorization.",
     ];
   if (!passed("payment_requirement"))
     return check.paymentPolicy === "unconfigured"
@@ -216,9 +230,6 @@ export function guideStep(
     r.approval_status !== "approved" ||
     !passed("final_availability")
   )
-    return [
-      "approval",
-      "Review the final availability check and obtain approval before release.",
-    ];
+    return ["approval", "Review approval before handing over equipment."];
   return ["status", "Verify the handoff and record pickup or delivery."];
 }

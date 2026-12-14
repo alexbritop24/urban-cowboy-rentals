@@ -17,6 +17,7 @@ interface RentalDocumentWorkflowSectionProps {
   rentalRequestId: string;
   locked?: boolean;
   lifecycleRevision?: string;
+  onSaved?: () => void;
   onStateChange?: (state: RentalDocumentWorkflowState) => void;
 }
 
@@ -67,7 +68,7 @@ export default function RentalDocumentWorkflowSection({
   rentalRequestId,
   locked = false,
   lifecycleRevision,
-  onStateChange,
+  onStateChange, onSaved,
 }: RentalDocumentWorkflowSectionProps) {
   const [state, setState] = useState<RentalDocumentWorkflowState | null>(null);
   const [busy, setBusy] = useState<
@@ -78,9 +79,10 @@ export default function RentalDocumentWorkflowSection({
   const [insuranceReviewNote, setInsuranceReviewNote] = useState("");
   const [notice, setNotice] = useState("");
 
-  const applyState = (next: RentalDocumentWorkflowState) => {
+  const applyState = (next: RentalDocumentWorkflowState, saved = true) => {
     setState(next);
     onStateChange?.(next);
+    if (saved) onSaved?.();
   };
 
   useEffect(() => {
@@ -88,7 +90,7 @@ export default function RentalDocumentWorkflowSection({
 
     loadRentalDocumentWorkflow(rentalRequestId)
       .then((next) => {
-        if (active) applyState(next);
+        if (active) applyState(next, false);
       })
       .catch((error) => {
         if (active) setNotice(errorMessage(error, "Could not load rental documents."));
@@ -198,14 +200,14 @@ export default function RentalDocumentWorkflowSection({
   };
 
   return (
-    <section className="rounded-3xl border border-yellow-500/10 bg-black/25 p-6">
+    <section className="text-[#fff7ed]">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-black uppercase tracking-[0.2em] text-[#f4b000]">
-            Private Rental Documents
+            Customer documents
           </p>
           <p className="mt-2 text-sm text-[#b8a99a]">
-            Staff-only files. Viewing uses a new short-lived link each time.
+            Private to staff. Upload each file, then review it.
           </p>
         </div>
         {(locked || capabilities?.agreementFinalized) && (
@@ -215,7 +217,8 @@ export default function RentalDocumentWorkflowSection({
         )}
       </div>
 
-      <div className="mt-6 grid gap-5 lg:grid-cols-2">
+      {!state && !notice && <p role="status">Loading files…</p>}
+      {state && <div className="mt-6 grid gap-5 lg:grid-cols-2">
         {(["driver_license", "insurance"] as const).map((documentType) => {
           const current = currentDocuments.get(documentType);
           const history = (state?.documents ?? []).filter(
@@ -225,13 +228,10 @@ export default function RentalDocumentWorkflowSection({
             <article key={documentType} className="rounded-2xl border border-yellow-500/10 bg-black/30 p-5">
               <div className="flex items-center justify-between gap-3">
                 <h3 className="font-black text-[#fff7ed]">{documentLabels[documentType]}</h3>
-                <span className={`rounded-full px-3 py-1 text-xs font-black uppercase tracking-[0.08em] ${current ? "bg-green-500/15 text-green-300" : "bg-amber-500/15 text-amber-200"}`}>
-                  {current ? "Uploaded" : "Missing"}
-                </span>
               </div>
 
-              {current ? <DocumentMetadata document={current} /> : (
-                <p className="mt-4 text-sm text-[#b8a99a]">No current document is registered.</p>
+              {current ? <details className="mt-3 text-sm"><summary className="cursor-pointer">File details</summary><DocumentMetadata document={current} /></details> : (
+                <p className="mt-4 text-sm text-[#b8a99a]">No file on record.</p>
               )}
 
               <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
@@ -248,7 +248,7 @@ export default function RentalDocumentWorkflowSection({
                 <label className={`rounded-full bg-[#f4b000] px-4 py-2 text-center text-xs font-black uppercase tracking-[0.08em] text-black ${!canUploadOrReplaceDocuments || busy !== null ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}>
                   {busy === documentType ? "Uploading..." : current ? "Replace" : "Upload"}
                   <input
-                    type="file"
+                    type="file" aria-label={`Upload ${documentLabels[documentType]}`}
                     className="sr-only"
                     disabled={!canUploadOrReplaceDocuments || busy !== null}
                     accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
@@ -279,9 +279,9 @@ export default function RentalDocumentWorkflowSection({
             </article>
           );
         })}
-      </div>
+      </div>}
 
-      <div className="mt-5 rounded-2xl border border-yellow-500/10 bg-black/30 p-5">
+      {currentDocuments.has("driver_license") && <div className="mt-5 rounded-2xl border border-yellow-500/10 bg-black/30 p-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <p className="text-xs font-black uppercase tracking-[0.12em] text-[#8f8577]">
@@ -291,7 +291,7 @@ export default function RentalDocumentWorkflowSection({
               {state?.driverLicenseVerificationStatus.replaceAll("_", " ") ?? "Loading"}
             </p>
             <p className="mt-2 text-xs text-[#b8a99a]">
-              Release 1 requires manual staff verification of a valid Utah-issued license.
+              Check that the license is valid and issued in Utah.
             </p>
             {state?.driverLicenseReviewedAt && (
               <p className="mt-2 text-xs text-[#b8a99a]">
@@ -392,9 +392,9 @@ export default function RentalDocumentWorkflowSection({
             </div>
           </details>
         )}
-      </div>
+      </div>}
 
-      <div className="mt-5 rounded-2xl border border-yellow-500/10 bg-black/30 p-5">
+      {currentDocuments.has("insurance") && <div className="mt-5 rounded-2xl border border-yellow-500/10 bg-black/30 p-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <p className="text-xs font-black uppercase tracking-[0.12em] text-[#8f8577]">Insurance verification</p>
@@ -437,7 +437,7 @@ export default function RentalDocumentWorkflowSection({
             className="mt-2 w-full rounded-2xl border border-yellow-500/10 bg-black/40 px-4 py-3 font-normal normal-case tracking-normal text-[#fff7ed] outline-none focus:border-yellow-500/40 disabled:opacity-50"
           />
         </label>
-      </div>
+      </div>}
 
       {notice && <p className="mt-4 text-sm font-bold text-[#fff7ed]">{notice}</p>}
     </section>

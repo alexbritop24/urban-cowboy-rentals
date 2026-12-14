@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { applicationFeatureFlags } from "../../config/featureFlags";
 import { supabase } from "../../lib/supabase";
 
-export default function DeskReadiness() {
+export default function DeskReadiness({ warning }: { warning: string }) {
   const [problems, setProblems] = useState<string[]>([]);
   useEffect(() => {
     let active = true;
@@ -27,10 +27,18 @@ export default function DeskReadiness() {
     const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, 60000);
     return () => { active = false; window.clearInterval(timer); };
   }, []);
-  return problems.length ? (
-    <aside role="alert" className="mb-4 rounded-xl border border-amber-400/40 bg-amber-950/50 p-4 text-sm text-amber-100">
-      <strong>Check setup before releasing equipment</strong>
-      <p className="mt-1">{problems.join(" ")} Keep the request on file and contact support.</p>
+  if (!problems.length && !warning) return null;
+  return (
+    <aside role="alert" className="mb-3 rounded-lg border border-amber-400/30 bg-amber-950/40 px-4 py-3 text-sm text-amber-100">
+      <details>
+        <summary className="cursor-pointer font-semibold">
+          {problems.length > 0 && "Hold equipment release. Contact support."}
+          {warning && " Some records are unavailable. Check totals and Sent mail."}
+          <span className="ml-2 underline">Details</span>
+        </summary>
+        {problems.map(problem => <p key={problem} className="mt-2">{problem}</p>)}
+        {warning && <p className="mt-2">{warning}</p>}
+      </details>
     </aside>
-  ) : null;
+  );
 }

@@ -2,12 +2,12 @@ import DeskReadiness from "../components/admin/DeskReadiness";
 import { bookingAlertLabel, type BookingAlert } from "../utils/bookingAlerts";
 import type { QuoteLine } from "../utils/quoteLines";
 import { Search, SlidersHorizontal, RefreshCw } from "lucide-react";
-import { OperatorTools, RentalGuide } from "../components/admin/OperatorTools";
-import type { RentalApprovalChecklist as Checklist } from "../domain/models/rentalApproval";
+import { OperatorTools } from "../components/admin/OperatorTools";
+import RentalWorkspace from "../components/admin/RentalWorkspace";
 import RequestContact from "../components/admin/RequestContact";
 import { needsContact, needsRecordReview, type Contact } from "../utils/requestContact";
 import PaymentLinkEditor from "../components/admin/PaymentLinkEditor";
-import { nextRentalStates } from "../domain/services/rentalTransitions";
+
 import EquipmentPricing from "../components/admin/EquipmentPricing";
 import DocumentWorkspace from "../components/admin/DocumentWorkspace";
 import CustomerDirectory from "../components/admin/CustomerDirectory";
@@ -20,16 +20,16 @@ import AdminRentalRequestItemsEditor from "../components/admin/AdminRentalReques
 import RentalQuoteDraft from "../components/admin/RentalQuoteDraft";
 import RentalRequestQueue from "../components/admin/RentalRequestQueue";
 import { RentalRequestForm } from "../components/forms/BookingForm";
-import RentalApprovalChecklist from "../components/approval/RentalApprovalChecklist";
+
 import RentalDocumentWorkflowSection from "../components/documents/RentalDocumentWorkflowSection";
 import { rentalDateRangesOverlapInclusive } from "../domain/availability/rentalAvailability";
 import { DeskNavigation, DeskOverview } from "../components/admin/RentalDesk";
-import { schedule } from "../utils/rentalDesk";
+import { schedule, rentalStages, rentalStage } from "../utils/rentalDesk";
 import SEO from "../components/seo/SEO";
 import { supabase } from "../lib/supabase";
 import { createRentalAgreement } from "../services/agreementService";
 import { applicationFeatureFlags } from "../config/featureFlags";
-import { formatDocumentDate } from "../utils/documentPresentation";
+import { formatDocumentDateTime } from "../utils/documentPresentation";
 import { getCurrentStaffAuthorization } from "../services/authorizationService";
 import {
   createAdminRequestLoader,
@@ -73,26 +73,9 @@ interface RentalRequest {
   availability_status: string | null;
   availability_notes: string | null;
   payment_link: string | null;
-  insurance_verification_status: string | null;
-  driver_license_verification_status: string | null;
   approval_status: string;
 }
 
-const statusOptions = [
-  "new",
-  "quote_sent",
-  "deposit_pending",
-  "confirmed",
-  "preparing_equipment",
-  "scheduled_delivery",
-  "active_rental",
-  "pickup_scheduled",
-  "return_due",
-  "returned",
-  "inspection",
-  "completed",
-  "cancelled",
-];
 
 const priorityOptions = ["low", "normal", "high", "urgent"];
 
@@ -141,7 +124,8 @@ const AdminDashboardPage = () => {
     workspaceHeading.current?.focus();
   }, [requestedId, view]);
 
-  const [guide,setGuide]=useState<Checklist|null>(null);
+
+  const [approvalRevision, refreshApproval] = useState(0);
   const [requests, setRequests] = useState<RentalRequest[]>([]);
   const [requestLoadState, setRequestLoadState] =
     useState<RequestLoadState>("loading");
@@ -183,11 +167,12 @@ const AdminDashboardPage = () => {
   }, []);
   const [filtersOpen,setFiltersOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
+  const [taskFilter, setTaskFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
   const [paymentFilter, setPaymentFilter] = useState("all");
   const [priorityFilter, setPriorityFilter] = useState("all");
 
-  const extraFilters = [statusFilter,paymentFilter,priorityFilter].filter(value=>value!=="all").length;
+  const extraFilters = [taskFilter,statusFilter,paymentFilter,priorityFilter].filter(value=>value!=="all").length;
   const noteSaveTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>(
     {}
   );
@@ -367,10 +352,11 @@ const AdminDashboardPage = () => {
         (statusFilter === "late" && period.late) ||
         (statusFilter.startsWith("day:") && ((period.booked && period.start===statusFilter.slice(4)) ||
           ((period.booked || period.out) && period.end===statusFilter.slice(4)))) ||
-        statusFilter === "all" || (request.status || "new") === statusFilter ||
-        (statusFilter === "history_review" && needsRecordReview(request, now)) ||
-        (statusFilter === "contact" && needsContact(request, now)) ||
-        (statusFilter === "price_review" && request.status === "new" &&
+        statusFilter === "all" || rentalStage(request.status)?.key === statusFilter;
+      const matchesTask = taskFilter === "all" ||
+        (taskFilter === "history_review" && needsRecordReview(request, now)) ||
+        (taskFilter === "contact" && needsContact(request, now)) ||
+        (taskFilter === "price_review" && request.status === "new" &&
           (!request.quote_amount || !["manual", "published"].includes(request.pricing_basis ?? "")));
 
       const matchesPayment =
@@ -381,17 +367,18 @@ const AdminDashboardPage = () => {
         priorityFilter === "all" ||
         (request.priority || "normal") === priorityFilter;
 
-      return matchesSearch && matchesStatus && matchesPayment && matchesPriority;
+      return matchesSearch && matchesTask && matchesStatus && matchesPayment && matchesPriority;
     }).sort((a,b) => {
       if (sort === "customer") return (a.business_name || a.full_name || "").localeCompare(b.business_name || b.full_name || "");
       if (sort === "recent") return 0;
       const key = sort === "start" ? "start" : "end";
       return (schedule(a,now)[key] || "zz").localeCompare(schedule(b,now)[key] || "zz");
     });
-  }, [operationalRequests, searchTerm, statusFilter, paymentFilter, priorityFilter, now, sort]);
+  }, [operationalRequests, searchTerm, statusFilter, taskFilter, paymentFilter, priorityFilter, now, sort]);
 
   const choose = (key: string) => {
     setSearchTerm("");
+    setTaskFilter("all");
     setPriorityFilter("all");
     setPaymentFilter("all");
     setStatusFilter(key === statusFilter ? "all" : key);
@@ -639,9 +626,8 @@ const hasDateConflict = (
         <main className="uc-work">
           <div className="mx-auto max-w-[1440px]">
             <div ref={workspaceHeading} tabIndex={-1} className="outline-none">
-              {requestedId && <h1 className="text-2xl font-bold">{isCreating?"New rental request":"Rental details"}</h1>}
-              <DeskReadiness />
-              {listWarning && <p role="alert" className="mb-4 rounded-md bg-amber-950 p-3 text-amber-100">{listWarning}</p>}
+              {isCreating && <h1 className="text-2xl font-bold">New rental request</h1>}
+              <DeskReadiness warning={listWarning} />
               {!requestedId && !view && requestLoadState==="ready" &&
                 <DeskOverview requests={operationalRequests} now={now} filter={statusFilter} choose={choose}
                   offset={offset} move={n=>{setOffset(n); if(statusFilter.startsWith("day:")) setStatusFilter("all");}}/>}
@@ -653,7 +639,7 @@ const hasDateConflict = (
             ) : <>
             {view === "rentals" && <div className="uc-title mb-6"><h1>Rentals</h1><Link to="/admin?request=new">+ New rental</Link></div>}
             {requestedId && (
-              <Link to="/admin?view=rentals" className="mt-5 inline-flex rounded-md px-1 py-2 text-sm font-semibold text-[#ffd98a] hover:underline">
+              <Link to="/admin?view=rentals" className="inline-flex rounded-md px-1 py-2 text-sm font-semibold text-[#ffd98a] hover:underline">
                 ← Back to requests
               </Link>
             )}
@@ -666,7 +652,7 @@ const hasDateConflict = (
                 }} />
               </div>
             ) : (
-            <div className={requestedId ? "mt-4 rounded-2xl border border-[#40362c] bg-[#14120f] p-4 sm:p-6" : "uc-queue"}>
+            <div className={requestedId ? "mt-3" : "uc-queue"}>
               {adminNotice && (
                 <div role="status" className="mb-5 rounded-xl border border-yellow-500/25 bg-yellow-500/10 px-4 py-3 text-sm text-[#fff7ed]">
                   {adminNotice}
@@ -698,17 +684,19 @@ const hasDateConflict = (
                     <button aria-label="Refresh rentals" title="Refresh rentals" onClick={fetchRequests} disabled={isRefreshingRequests || requestLoadState==="loading"}><RefreshCw className={isRefreshingRequests?"animate-spin":""} size={16}/></button>
                   </div>
                   <div id="queue-filters" hidden={!filtersOpen}>
-                    <select aria-label="Request status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={queueControlClass}>
-                      <option value="all">All statuses</option>
+                    <select aria-label="Rental stage" value={statusFilter} onChange={e => setStatusFilter(e.target.value)} className={queueControlClass}>
+                      <option value="all">All stages</option>
+                      {rentalStages.map(stage => <option key={stage.key} value={stage.key}>{stage.label}</option>)}
                       {statusFilter.startsWith("day:") && <option value={statusFilter}>{statusFilter.slice(4)}</option>}
-                      <option value="starts">Starting today</option>
-                      <option value="returns">Due today</option>
-                      <option value="out">On rent</option>
-                      <option value="late">Overdue</option>
-                      <option value="contact">Check customer contact ({operationalRequests.filter(row => needsContact(row, now)).length})</option>
-                      <option value="history_review">Past requests to review ({operationalRequests.filter(row => needsRecordReview(row, now)).length})</option>
+                      {statusFilter === "starts" && <option value="starts">Starting today</option>}
+                      {statusFilter === "returns" && <option value="returns">Due today</option>}
+                      {statusFilter === "late" && <option value="late">Overdue</option>}
+                    </select>
+                    <select aria-label="Follow-up" value={taskFilter} onChange={e => setTaskFilter(e.target.value)} className={queueControlClass}>
+                      <option value="all">All tasks</option>
+                      <option value="contact">Check contact ({operationalRequests.filter(row => needsContact(row, now)).length})</option>
+                      <option value="history_review">Review past requests ({operationalRequests.filter(row => needsRecordReview(row, now)).length})</option>
                       <option value="price_review">Needs price review</option>
-                      {statusOptions.map((status) => <option key={status} value={status}>{formatLabel(status)}</option>)}
                     </select>
                     <select aria-label="Payment status" value={paymentFilter} onChange={(e) => setPaymentFilter(e.target.value)} className={queueControlClass}>
                       <option value="all">All payments</option>
@@ -763,70 +751,25 @@ const hasDateConflict = (
                   </button>
                 </div>
               ) : request ? (
-                    <article key={request.id} aria-label="Request details">
-                      <RentalGuide request={request} check={guide}/>
-                      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                        <div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <p className="rounded-full bg-[#f4b000]/10 px-3 py-1 text-xs font-black uppercase tracking-[0.16em] text-[#f4b000]">
-                              {formatLabel(request.status || "new")}
-                            </p>
-
-                            {request.availability_status === "conflict" && (
-                              <p className="rounded-full bg-red-500/15 px-3 py-1 text-xs font-semibold text-red-200">
-                                Date conflict
-                              </p>
-                            )}
-
-                            <p className="rounded-full border border-yellow-500/10 bg-black/30 px-3 py-1 text-xs font-black uppercase tracking-[0.16em] text-[#b8a99a]">
-                              {request.priority || "normal"}
-                            </p>
-
-                            <p className="rounded-full border border-yellow-500/10 bg-black/30 px-3 py-1 text-xs font-black uppercase tracking-[0.16em] text-[#b8a99a]">
-                              {formatLabel(request.payment_status || "unpaid")}
-                            </p>
-                          </div>
-
-                          <h2 className="mt-3 text-2xl font-bold text-[#fff7ed]">
-                            {request.equipment_requested}
-                          </h2>
-
-                          <p className="mt-2 break-words text-[#b8a99a]">
-                            {request.customer_type === "business" && request.business_name && (
-                              <strong className="text-[#fff7ed]">{request.business_name} · </strong>
-                            )}
-                            {request.full_name} · {request.phone} ·{" "}
-                            {request.email}
-                          </p>
-                        </div>
-
-                        <div className="flex flex-col gap-3">
-                          <div className="rounded-2xl border border-yellow-500/10 bg-black/30 px-5 py-4 text-sm text-[#b8a99a]">
-                            {new Date(request.created_at).toLocaleString()}
-                          </div>
-
-                          <select
-                            id="rental-status" aria-label="Update rental status"
-                            value={request.status || "new"}
-                            disabled={updatingId === request.id}
-                            onChange={(e) => void changeStatus(request, e.target.value)}
-                            className="rounded-2xl border border-yellow-500/10 bg-black/40 px-5 py-4 text-sm font-black uppercase tracking-[0.08em] text-[#fff7ed] outline-none transition focus:border-yellow-500/40 disabled:opacity-50"
-                          >
-                            {nextRentalStates(request.status, request.approval_status, Number(request.quote_amount) > 0 && ["published", "manual"].includes(request.pricing_basis ?? ""))
-                              .map((status) => (
-                                <option key={status} value={status}>
-                                  {formatLabel(status)}
-                                </option>
-                              ))}
-                          </select>
-                          <p className="max-w-sm text-sm text-[#d3c6b8]">
-                            {request.approval_status !== "approved" && "Formal approval is required for release. "}
-                            Status changes record activity only. Contact the customer separately.
-                          </p>
-                        </div>
-                      </div>
-
-                      {applicationFeatureFlags.multiItemRentalRequests && (
+                <RentalWorkspace key={request.id} revision={approvalRevision} request={request} now={now}
+                  updating={updatingId === request.id}
+                  onChangeStatus={status => void changeStatus(request, status)}
+                  onRefresh={() => void fetchRequests()}
+                  contact={(request.contact || needsContact(request, now) || (request.source === "website" && !needsRecordReview(request, now))) &&
+                    <details className="rd-history">
+                      <summary>{needsContact(request, now) ? "Customer contact · Check Sent mail first" : "Contact history"}</summary>
+                      {(request.contact || needsContact(request, now)) && <RequestContact
+                        id={request.id} contact={request.contact}
+                        onConfirmed={contact => setRequests(items => items.map(item =>
+                          item.id === request.id ? { ...item, contact } : item))}
+                      />}
+                      {request.source === "website" && <details className="rd-history">
+                        <summary>Alert details</summary>
+                        <p>Booking alert · {bookingAlertLabel(request.booking_alerts, now)}</p>
+                        {request.booking_alerts && <small className="break-all">Event {request.booking_alerts.event_id} · Attempts {request.booking_alerts.attempts}</small>}
+                      </details>}
+                    </details>}
+                  items={applicationFeatureFlags.multiItemRentalRequests &&
                         <AdminRentalRequestItemsEditor
                           rentalRequestId={request.id}
                           equipmentRequested={request.equipment_requested}
@@ -835,98 +778,10 @@ const hasDateConflict = (
                           pickupDate={request.pickup_date}
                           returnDate={request.return_date}
                           requestStatus={request.status}
-                          onSaved={fetchRequests}
+                          onSaved={() => { refreshApproval(n=>n+1); void fetchRequests(); }}
                         />
-                      )}
-
-                      <div className="mt-6 grid gap-4 md:grid-cols-3">
-                        <div>
-                          <p className="text-xs font-black uppercase tracking-[0.16em] text-[#8f8577]">
-                            Start Date
-                          </p>
-                          <p className="mt-1 text-[#fff7ed]">
-                            {formatDocumentDate(request.rental_start_date)}
-                          </p>
-                        </div>
-
-                        <div>
-                          <p className="text-xs font-black uppercase tracking-[0.16em] text-[#8f8577]">
-                            End Date
-                          </p>
-                          <p className="mt-1 text-[#fff7ed]">
-                            {formatDocumentDate(request.rental_end_date)}
-                          </p>
-                        </div>
-
-                        <div>
-                          <p className="text-xs font-black uppercase tracking-[0.16em] text-[#8f8577]">
-                            Duration
-                          </p>
-                          <p className="mt-1 text-[#fff7ed]">
-                            {request.rental_duration || "Not provided"}
-                          </p>
-                        </div>
-
-                        <div>
-                          <p className="text-xs font-black uppercase tracking-[0.16em] text-[#8f8577]">
-                            Pickup / Delivery
-                          </p>
-                          <p className="mt-1 text-[#fff7ed]">
-                            {request.fulfillment_type || "Not provided"}
-                          </p>
-                        </div>
-
-                        <div>
-                          <p className="text-xs font-black uppercase tracking-[0.16em] text-[#8f8577]">
-                            Project Type
-                          </p>
-                          <p className="mt-1 text-[#fff7ed]">
-                            {request.project_type || "Not provided"}
-                          </p>
-                        </div>
-
-                        <div>
-                          <p className="text-xs font-black uppercase tracking-[0.16em] text-[#8f8577]">
-                            Source
-                          </p>
-                          <p className="mt-1 text-[#fff7ed]">
-                            {request.source}
-                          </p>
-                        </div>
-                      </div>
-
-                      {request.notes && (
-                        <div className="mt-6 rounded-2xl border border-yellow-500/10 bg-black/30 p-5">
-                          <p className="text-xs font-black uppercase tracking-[0.16em] text-[#8f8577]">
-                            Customer Notes
-                          </p>
-
-                          <p className="mt-2 leading-relaxed text-[#b8a99a]">
-                            {request.notes}
-                          </p>
-                        </div>
-                      )}
-
-                      {needsRecordReview(request, now) ? (
-                        <p role="alert" className="mt-5 rounded-xl border border-amber-400/40 p-4 text-amber-100">
-                          The return date has passed and the equipment list is missing. Check existing agreements and invoices before changing this record. Do not send a new quote.
-                        </p>
-                      ) : request.source === "website" && (
-                        <section className="mt-5 rounded-xl border border-amber-400/30 p-4 text-sm text-amber-100">
-                          <strong>Booking alert · {bookingAlertLabel(request.booking_alerts, now)}</strong>
-                          <p className="mt-1">Check Sent mail before contacting the customer. If the result is unclear, call instead of sending another email.</p>
-                          {request.booking_alerts && <details className="mt-2">
-                            <summary className="cursor-pointer">Support details</summary>
-                            <p className="break-all">Event {request.booking_alerts.event_id} · Attempts {request.booking_alerts.attempts}</p>
-                          </details>}
-                        </section>
-                      )}
-                      {(request.contact || needsContact(request, now)) && <RequestContact
-                        key={"contact-" + request.id} id={request.id} contact={request.contact}
-                        onConfirmed={contact => setRequests(items => items.map(item =>
-                          item.id === request.id ? { ...item, contact } : item))}
-                      />}
-                      <div id="rental-quote" tabIndex={-1}>
+                  }
+                  quote={
                       <RentalQuoteDraft
                         customerName={request.full_name}
                         customerEmail={request.email}
@@ -939,61 +794,49 @@ const hasDateConflict = (
                         editable={request.status === "new"}
                         onSave={(amount) => saveQuoteAmount(request.id, amount)}
                       />
-
-                      </div>
-                      <div className="mt-6" id="rental-documents" tabIndex={-1}>
+                  }
+                  documents={
                         <RentalDocumentWorkflowSection
                           rentalRequestId={request.id}
                           lifecycleRevision={request.approval_status}
-                          onStateChange={(documentState) =>
-                            setRequests((currentRequests) =>
-                              currentRequests.map((currentRequest) =>
-                                currentRequest.id === request.id
-                                  ? {
-                                      ...currentRequest,
-                                      insurance_verification_status:
-                                        documentState.insuranceVerificationStatus,
-                                      driver_license_verification_status:
-                                        documentState.driverLicenseVerificationStatus,
-                                    }
-                                  : currentRequest
-                              )
-                            )
-                          }
+                          onSaved={() => refreshApproval(n=>n+1)}
                         />
-                      </div>
-
-                      <div className="mt-6" id="rental-approval" tabIndex={-1}>
-                        <RentalApprovalChecklist
-                          onChecklist={setGuide}
-                          rentalRequestId={request.id}
-                          onStateChange={() => void fetchRequests()}
-                        />
-                      </div>
-
-                      <div className="mt-6 rounded-2xl border border-yellow-500/10 bg-black/25 p-4 sm:p-5">
-                        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-                          <p className="text-xs font-black uppercase tracking-[0.2em] text-[#f4b000]">
-                            Internal Operations
-                          </p>
-
-                          <p className="max-w-md text-sm text-[#d3c6b8]">
-                            Record settled payments on the issued invoice. A saved link or quote does not count as payment.
-                          </p>
-                        </div>
-
+                  }
+                  agreement={<>
+                      <h2>Agreement &amp; invoice</h2>
+                      <p className="my-3 text-sm text-stone-300">Open the agreement to review terms, record acceptance and create the invoice.</p>
                         <button
                           type="button"
                           disabled={updatingId === request.id || agreementBusyId !== null}
                           id="rental-agreement" onClick={() => handleCreateRentalAgreement(request)}
-                          className="rounded-full border border-purple-500/20 bg-purple-500/10 px-4 py-2 text-xs font-black uppercase tracking-[0.08em] text-purple-300 transition hover:border-purple-500/50 disabled:opacity-50"
+                          className="rd-primary"
                             >
-                          {agreementBusyId === request.id ? "Opening Agreement..." : "Create / Open Agreement"}
+                          {agreementBusyId === request.id ? "Opening Agreement..." : "Open or create agreement"}
                           </button>
                         {agreementAction?.id === request.id && (
                           <p role="alert" className="mt-3 text-sm text-red-300">{agreementAction.error}</p>
                         )}
-
+                      <div className="mt-6 grid grid-cols-2 gap-3">
+                          <div>
+                            <p>Deposit</p>
+                            <strong>{formatLabel(request.deposit_status || "unknown")}</strong>
+                          </div>
+                          <div>
+                            <p>Payment</p>
+                            <strong>{formatLabel(request.payment_status || "unknown")}</strong>
+                          </div>
+                      </div>
+                      <p className="my-3 text-sm text-stone-300">Record settled payments on the issued invoice.</p>
+                      <details className="rd-history"><summary>Square payment link</summary>
+                        <PaymentLinkEditor key={request.id} id={request.id} saved={request.payment_link}
+                          onSave={value => setRequests(items => items.map(item =>
+                            item.id === request.id ? { ...item, payment_link: value } : item
+                          ))} />
+                      </details>
+                  </>}
+                  staff={<>
+                      <p>Received {formatDocumentDateTime(request.created_at)} · {request.source}</p>
+                      <p>Activity · {formatLabel(request.status || "new")}{request.project_type && " · " + request.project_type}</p>
                         <div className="mt-5 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
                           <div>
                             <label className="mb-2 block text-xs font-black uppercase tracking-[0.14em] text-[#8f8577]">
@@ -1041,14 +884,7 @@ const hasDateConflict = (
                             </select>
                           </div>
 
-                          <div>
-                            <p>Deposit status</p>
-                            <strong>{formatLabel(request.deposit_status || "not_required")}</strong>
-                          </div>
-                          <div>
-                            <p>Payment status</p>
-                            <strong>{formatLabel(request.payment_status || "unpaid")}</strong>
-                          </div>
+                          {request.approval_status === "approved" &&
                           <div>
                             <label className="mb-2 block text-xs font-black uppercase tracking-[0.14em] text-[#8f8577]">
                               Delivery Status
@@ -1080,39 +916,8 @@ const hasDateConflict = (
                               ))}
                             </select>
                           </div>
+                          }
                         </div>
-
-                        <div>
-  <label className="mb-2 block text-xs font-black uppercase tracking-[0.14em] text-[#8f8577]">
-    Availability Status
-  </label>
-
-  <p className="rounded-2xl border border-yellow-500/10 bg-black/40 px-4 py-3 font-black uppercase tracking-[0.08em] text-[#fff7ed]">
-    {formatLabel(request.availability_status || "pending_review")}
-  </p>
-  <p className="mt-2 text-xs text-[#8f8577]">
-    Updated by the authoritative availability workflow above.
-  </p>
-       </div>
-
-       <div>
-         <p className="mb-2 text-xs font-black uppercase tracking-[0.14em] text-[#8f8577]">
-           Utah Driver-License Verification
-         </p>
-         <p className="rounded-2xl border border-yellow-500/10 bg-black/40 px-4 py-3 font-black uppercase tracking-[0.08em] text-[#fff7ed]">
-           {formatLabel(request.driver_license_verification_status || "pending")}
-         </p>
-       </div>
-
-       <div>
-         <p className="mb-2 text-xs font-black uppercase tracking-[0.14em] text-[#8f8577]">
-           Insurance Verification
-         </p>
-         <p className="rounded-2xl border border-yellow-500/10 bg-black/40 px-4 py-3 font-black uppercase tracking-[0.08em] text-[#fff7ed]">
-           {formatLabel(request.insurance_verification_status || "pending")}
-         </p>
-       </div>
-
            <div className="md:col-span-2">
              <label className="mb-2 block text-xs font-black uppercase tracking-[0.14em] text-[#8f8577]">
                       Availability Notes
@@ -1132,11 +937,6 @@ const hasDateConflict = (
                                        className="w-full rounded-2xl border border-yellow-500/10 bg-black/40 px-4 py-3 text-[#fff7ed] outline-none focus:border-yellow-500/40"
                                             />
                                         </div>
-
-                        <PaymentLinkEditor key={request.id} id={request.id} saved={request.payment_link}
-                          onSave={value => setRequests(items => items.map(item =>
-                            item.id === request.id ? { ...item, payment_link: value } : item
-                          ))} />
 
                         <div className="mt-5">
                           <div className="mb-2 flex items-center justify-between gap-3">
@@ -1164,47 +964,8 @@ const hasDateConflict = (
                             className="w-full rounded-2xl border border-yellow-500/10 bg-black/40 px-4 py-3 text-[#fff7ed] outline-none focus:border-yellow-500/40"
                           />
                         </div>
-
-                        <div className="mt-5 rounded-2xl border border-yellow-500/10 bg-black/30 p-4">
-                          <p className="text-xs font-black uppercase tracking-[0.16em] text-[#8f8577]">
-                            Internal Activity Timeline
-                          </p>
-
-                          <div className="mt-4 space-y-3 text-sm text-[#b8a99a]">
-                            <p>
-                              <span className="font-bold text-[#fff7ed]">
-                                Request created:
-                              </span>{" "}
-                              {new Date(request.created_at).toLocaleString()}
-                            </p>
-
-                            <p>
-                              <span className="font-bold text-[#fff7ed]">
-                                Current status:
-                              </span>{" "}
-                              {formatLabel(request.status || "new")}
-                            </p>
-
-                            <p>
-                              <span className="font-bold text-[#fff7ed]">
-                                Payment status:
-                              </span>{" "}
-                              {formatLabel(request.payment_status || "unpaid")}
-                            </p>
-
-                            <p>
-                              <span className="font-bold text-[#fff7ed]">
-                                Delivery status:
-                              </span>{" "}
-                              {formatLabel(
-                                request.delivery_status || "not_scheduled"
-                              )}
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-
-                    </article>
+                  </>}
+                />
               ) : requestedId ? (
                 <p role="status" className="text-[#d3c6b8]">This request is unavailable. Return to the request queue to select another.</p>
               ) : operationalRequests.length === 0 ? (

@@ -102,14 +102,14 @@ const RentalQuoteDraft = ({
   };
 
   return (
-    <section className="mt-6 rounded-2xl border border-[#514337] bg-[#1c1915] p-4 sm:p-5">
-      <h3 className="text-lg font-bold text-[#fff7ed]">Prepare a quote</h3>
-      <p className="mt-1 text-sm text-[#d3c6b8]">{basis === "published" ? "Published price saved for this schedule. Review and send from your email app."
+    <section className="mt-2">
+      <h2>{editable ? "Prepare a quote" : "Saved quote"}</h2>
+      <p className="mt-1 text-sm text-[#d3c6b8]">{basis === "published" ? "Check Sent mail before sending a quote from your email app."
         : basis === "item_review" ? "One or more items need individual pricing. Hold this quote for review."
         : !basis ? "Historical request. Review the original documents and save the equipment schedule before a new quote."
         : "Confirm the equipment subtotal and save it before sending from your email app."}</p>
 
-      <form
+      {!locked && <form
         className="mt-4 flex flex-wrap items-end gap-2"
         onSubmit={(event) => {
           event.preventDefault();
@@ -134,7 +134,7 @@ const RentalQuoteDraft = ({
         <button type="submit" disabled={saving || locked || (validAmount && amount === savedAmount)} className={actionClass}>
           {saving ? "Saving…" : "Save amount"}
         </button>
-      </form>
+      </form>}
 
       {!lines && (basis === "published" || basis === "manual") && (
         <p role="alert" className="mt-3 text-sm text-amber-200">Quote on hold. Refresh and check the equipment, return times and saved prices before sending.</p>

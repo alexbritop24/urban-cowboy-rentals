@@ -1,14 +1,13 @@
 import { equipmentPhotos } from "./equipmentPhotos";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { ChevronLeft, ChevronRight, ArrowUpRight } from "lucide-react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { supabase } from "../../lib/supabase";
 import catalog from "../../data/publicRentalCatalog.json";
 import {
   dateLabel,
   localDay,
   shiftDay,
-  type DeskRental,
 } from "../../utils/rentalDesk";
 import {
   formatDocumentCurrency as money,
@@ -17,11 +16,9 @@ import {
 import {
   buildFleet,
   openBalances,
-  guideStep,
   type FleetRecord,
   type Balance,
 } from "../../utils/operatorTools";
-import type { RentalApprovalChecklist } from "../../domain/models/rentalApproval";
 
 const fields =
   "equipment_id,equipment_name,serial_number,quantity,start_date,end_date";
@@ -361,44 +358,6 @@ export function OperatorTools({ view, now }: { view: string; now: number }) {
           {(rows) => <Ledger rows={rows} now={now} />}
         </Records>
       )}
-    </section>
-  );
-}
-const stages = [
-  ["approval", "Availability"],
-  ["quote", "Quote"],
-  ["documents", "Documents"],
-  ["agreement", "Agreement & invoice"],
-  ["approval", "Approval"],
-  ["status", "Handoff & return"],
-];
-export function RentalGuide({
-  request,
-  check,
-}: {
-  request: DeskRental;
-  check: RentalApprovalChecklist | null;
-}) {
-  const [target, message] = guideStep(request, check);
-  const jump = (key: string) => {
-    const node = document.getElementById("rental-" + key);
-    node?.focus({ preventScroll: true });
-    node?.scrollIntoView({ block: "start" });
-  };
-  return (
-    <section className="op-guide">
-      <small>Suggested next step</small>
-      <button onClick={() => jump(target)}>
-        {message}
-        <ArrowUpRight size={18} />
-      </button>
-      <nav aria-label="Rental steps">
-        {stages.map(([key, label], i) => (
-          <button key={label} onClick={() => jump(key)}>
-            {i + 1}. {label}
-          </button>
-        ))}
-      </nav>
     </section>
   );
 }

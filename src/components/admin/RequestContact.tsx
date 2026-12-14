@@ -24,11 +24,10 @@ export default function RequestContact({ id, contact, onConfirmed }: {
     } catch { setError(true); }
     finally { setBusy(false); }
   };
-  return <section className="mt-5 rounded-xl border border-amber-400/40 p-4 text-sm text-[#fff7ed]">
+  return <section className="mt-2 text-sm text-[#fff7ed]">
     {contact ? <p role="status">Staff recorded {contact.method === "spoke" ? "a conversation" : "a Sent mail check"} · {formatDocumentDateTime(contact.created_at, "")}</p> :
       <>
-        <h3 className="text-lg font-bold text-[#ffd06b]">Check customer contact</h3>
-        <p className="my-3">Check Sent mail and the request details before following up. If unsure, call the customer. These buttons only record your check. They send nothing and cannot verify inbox delivery.</p>
+        <p className="my-3">Check Sent mail for this request. If unsure, call the customer. Recording a check sends nothing and does not confirm delivery.</p>
         <div className="flex flex-wrap gap-2">
           <button type="button" disabled={busy} className="rounded-lg border p-3" onClick={() => confirm("sent_mail")}>I found the sent email</button>
           <button type="button" disabled={busy} className="rounded-lg border p-3" onClick={() => confirm("spoke")}>I spoke with the customer</button>

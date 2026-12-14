@@ -125,7 +125,15 @@ test("guide follows the server checklist and never assumes permission to release
       guideStep(r, { ...all, checks: checks.slice(0, count) })[0],
       step,
     );
-  assert.equal(guideStep({ ...r, status: "new" }, all)[0], "quote");
+  assert.equal(
+    guideStep(
+      { ...r, status: "new", approval_status: "pending" },
+      { ...all, approvalState: "pending" },
+    )[0],
+    "quote",
+  );
+  for (const status of ["new", "quote_sent", "deposit_pending"])
+    assert.match(guideStep({ ...r, status }, all)[1], /Confirm the booking/);
   assert.equal(
     guideStep({ ...r, approval_status: "reversed" }, all)[0],
     "approval",

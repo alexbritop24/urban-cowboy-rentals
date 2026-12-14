@@ -142,3 +142,33 @@ export function dailyAgenda(requests: DeskRental[], day: string, now: number) {
     })
     .sort((a, b) => a.order - b.order);
 }
+
+// Keep detailed database states for transitions and show a short stage in the desk.
+export const rentalStages = [
+  { key: "new", label: "New", states: ["new"] },
+  { key: "quoted", label: "Quoted", states: ["quote_sent", "deposit_pending"] },
+  {
+    key: "booked",
+    label: "Booked",
+    states: [
+      "confirmed",
+      "preparing_equipment",
+      "scheduled_delivery",
+      "pickup_scheduled",
+    ],
+  },
+  { key: "out", label: "On rent", states: ["active_rental", "return_due"] },
+  { key: "returned", label: "Returned", states: ["returned", "inspection"] },
+  { key: "closed", label: "Closed", states: ["completed", "cancelled"] },
+];
+
+export function rentalStage(status: string | null) {
+  return rentalStages.find((stage) => stage.states.includes(status || "new"));
+}
+export function stageLabel(status: string | null) {
+  if (status === "cancelled") return "Cancelled";
+  if (status === "completed") return "Completed";
+  return (
+    rentalStage(status)?.label ?? status?.replaceAll("_", " ") ?? "Unknown"
+  );
+}

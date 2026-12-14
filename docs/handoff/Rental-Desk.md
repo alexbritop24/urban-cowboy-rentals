@@ -8,13 +8,13 @@
 2. Select **Overdue** first. Check the return time and whether someone already received the equipment. Follow up with the renter if needed. A late label never charges a fee.
 3. Select **Starting today**. Review the pickup or delivery arrangement, documents, payment, approval and any changes to availability. A scheduled rental still needs a valid approval before release.
 4. Select **Due today**. Confirm the return plan. A late return can also be due today. The counts overlap.
-5. Select **New requests**. Check availability, price, and contact history. Use **Check customer contact** in the status filter to catch missed follow-ups. A saved quote does not mean an email went out.
+5. Select **New requests**. Check availability, price, and contact history. Use **Filters → All tasks → Check contact** to catch missed follow-ups. A saved quote does not mean an email went out.
 
 ## Run the week
 
 Select a day to see starts and final returns for scheduled and active rentals. Use the arrows to move seven days and **Today** to come back. Select a name in the daily schedule to open the rental. Times are local to Utah. If you see **Time TBD**, confirm the time with the customer. On a phone, use **Menu** to switch between views. For multi-item orders, open the rental for each item's own dates. The schedule shows the first start and last return of the entire order. It does not establish individual machine availability.
 
-Use **New rental** for calls and walk-ins. Select **Filters** for status, payment or priority. Search by customer, phone or equipment. Select a row to open it. Selecting a count or a day resets other filters. Use **Clear filters** to return to the full list.
+Use **New rental** for calls and walk-ins. Select **Filters** for stage, task, payment or priority. Use **New**, **Quoted**, **Booked**, **On rent**, **Returned** or **Closed**. Closed includes completed and cancelled rentals. Overdue rentals stay under **On rent**. Search by customer, phone or equipment. Select a row to open it. Selecting a count or a day resets other filters. Use **Clear filters** to return to the full list.
 
 ## Find or create a document
 
@@ -49,7 +49,13 @@ The current database checks inclusive UTC calendar dates. An evening pickup in U
 
 ## Guided processing
 
-Open a request and select the suggested next step, or choose a numbered section. The links move to the existing controls without changing records. The same checklist handles initial availability and final approval. If requirements cannot be loaded, refresh and check the record before continuing. For payment, open the finalized agreement to access its invoice, or use **Payments & balances** for an existing outstanding invoice.
+Start in **Overview**. On a phone, tap the section name to switch views.
+
+1. Check the customer, dates and equipment. Open **Customer contact** to record a call or Sent mail check. If you see a hold, open **Details** and contact support before releasing equipment.
+2. Open **Approval** to check availability. In **Quote**, review the email and check Sent mail first. Choose **Mark quote sent** only after sending it.
+3. In **Documents**, upload the license and insurance. Review each file after upload. In **Billing**, open or create the agreement and access the invoice once finalized.
+4. Go back to **Approval**. Finish the items shown. Expand **All checks** to see the reasons. The system rechecks availability on approval. Stop if the checks cannot load.
+5. Return to **Overview** to confirm the booking. Record handoff when the customer receives the equipment. Record return when you have it back. Inspect the equipment and settle charges before closing. Use **Update rental** for other actions such as scheduling or cancellation. **Staff notes & details** shows the precise activity and staff fields.
 
 ## Outstanding balances
 

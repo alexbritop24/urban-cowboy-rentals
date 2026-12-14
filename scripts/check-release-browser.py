@@ -59,6 +59,7 @@ def check(browser, dist, multi):
                dict(leases[0],id="a7",agreement_number="UCR-2027-000207",customer_name="Lakeside",status="draft",locked_at=None,acceptance_acknowledged=False,current_snapshot_hash=None),
                dict(leases[0],id="a8",customer_name="Hidden QA",rental_requests={"is_test_data":True})]
     fail_history=False
+    approval_mode="waiting"
     history_pages=[]
     def intercept(route):
         req = route.request
@@ -93,6 +94,11 @@ def check(browser, dist, multi):
                          daily_rate=280, rates=[dict(label="1 Day", price=280), dict(label="1 Week", price=1200)]),
                     dict(equipment_id="scissor-lift",equipment_name="Electric Scissor Lift",daily_rate=140,
                          rates=[dict(label="1 Day",price=140)])]
+        elif path.endswith("/get_rental_document_workflow_capabilities"):
+            data=dict(agreementFinalized=False, approvalStatus="pending",canUploadOrReplaceDocuments=True,
+                      canReviewInsurance=True,canVerifyDriverLicense=True,canRejectDriverLicense=True)
+        elif path.endswith("/rental_requests") and "driver_license_reviewed_document_id" in req.url:
+            data=dict(id=ROW["id"],driver_license_verification_status="pending",insurance_verification_status="pending")
         elif path.endswith("/get_rental_approval_checklist"):
             keys = ("item_data_complete initial_availability driver_license driver_license_verification "
                     "insurance insurance_verification card_authorization acceptance agreement_final "
@@ -101,6 +107,16 @@ def check(browser, dist, multi):
                         checks={k: dict(state="pass" if i<2 else "pending", reason="Synthetic check") for i,k in enumerate(keys)},
                         actions=dict(canConfirmInitial=True,canApprove=False,canReverse=False),
                         approvedBy=None,approvedAt=None,reversedBy=None,reversedAt=None,reversalNote=None,scheduleHash=None)
+            data["checks"]["payment_requirement"]["reason"]="The invoice must be paid in full."
+            if approval_mode == "offline":
+                data, code = {"message":"Synthetic offline"}, 503
+            elif approval_mode == "ready":
+                for k in keys[:-1]:
+                    data["checks"][k]["state"]="pass"
+                data["actions"]["canApprove"]=True
+            elif approval_mode == "setup":
+                data["paymentPolicy"]="unconfigured"
+                data["checks"]["payment_requirement"]["state"]="configuration_required"
         elif path.endswith("/get_rental_desk_readiness"):
             data = dict(items=False, payment="unconfigured", paymentsReady=False, contactReady=False)
         elif path.endswith("/confirm_request_contact"):
@@ -126,7 +142,9 @@ def check(browser, dist, multi):
             if "booking_alerts(" in unquote(req.url):
                 data.append(dict(ROW, id="past-check", full_name="Past booking", rental_start_date="2027-04-09", rental_end_date="2027-04-10", return_date="2027-04-10T16:00Z",
                                  rental_request_items=[], status="quote_sent"))
-                data[0] = dict(ROW, quote_amount=840,
+                data[0] = dict(ROW, quote_amount=840, deposit_status="not_required",
+                    pickup_date="2027-05-02T16:00Z",return_date="2027-05-04T16:00Z",rental_end_date="2027-05-04",
+                    availability_status="available",
                     booking_alerts=dict(event_id="test",state="unknown",http_status=503,attempts=1),
                     rental_request_items=[
                         dict(display_order=1,equipment_name="Bobcat E35",quantity=1,
@@ -251,48 +269,138 @@ def check(browser, dist, multi):
         expect(page.get_by_role("list",name="Rental requests").get_by_role("listitem")).to_have_count(1)
         page.get_by_role("button",name="Clear filters").click()
         page.get_by_role("button",name="Filters",exact=True).click()
-        page.get_by_label("Request status", exact=True).select_option("contact")
+        def capture(name):
+            for width in [320,375,768,1440]:
+                page.set_viewport_size({"width":width,"height":970})
+                page.evaluate("document.fonts.ready")
+                page.evaluate("scrollTo(0,0)")
+                assert page.evaluate("document.body.scrollWidth <= innerWidth"), (name,width)
+                assert page.locator(".uc-work").evaluate("e=>e.scrollWidth<=e.clientWidth"),(name,width)
+                if os.getenv("DESK_PREVIEW") and width in [375,1440]:
+                    page.mouse.move(1,1)
+                    page.screenshot(path=os.environ["DESK_PREVIEW"]+f"/{name}-{width}.png",animations="disabled")
+            page.set_viewport_size({"width":375,"height":970})
+        stage = page.get_by_label("Rental stage",exact=True)
+        expect(stage.locator("option")).to_have_count(7)
+        stage.select_option("booked")
+        expect(sorted_rows).to_have_count(3)
+        expect(sorted_rows.nth(2)).to_contain_text("Cedar Creek")
+        stage.select_option("out")
+        expect(sorted_rows).to_have_count(2)
+        stage.select_option("new")
+        expect(sorted_rows).to_have_count(2)
+        stage.select_option("all")
+        page.get_by_label("Follow-up", exact=True).select_option("contact")
         expect(body).to_contain_text("Morgan Reed")
         expect(body).not_to_contain_text("Riley Brooks")
         expect(body).not_to_contain_text("Past booking")
-        page.get_by_label("Request status", exact=True).select_option("history_review")
+        page.get_by_label("Follow-up", exact=True).select_option("history_review")
         expect(body).to_contain_text("Review past request")
         expect(body).to_contain_text("Past booking")
-        page.get_by_label("Request status", exact=True).select_option("price_review")
+        page.get_by_label("Follow-up", exact=True).select_option("price_review")
         expect(body).to_contain_text("Riley Brooks")
         expect(body).not_to_contain_text("Morgan Reed")
         page.goto(WEB + "/admin?request=" + ROW["id"])
         print("Checking", page.url, flush=True)
-        status = page.get_by_label("Update rental status")
-        expect(status).to_be_visible()
-        expect(body).to_contain_text("Review the price, send the quote once")
-        if os.getenv("DESK_PREVIEW"):
-            page.set_viewport_size({"width":1440,"height":970})
-            page.screenshot(path=os.environ["DESK_PREVIEW"]+"/guide-1440.png",animations="disabled")
-            page.set_viewport_size({"width":375,"height":970})
-        page.get_by_role("button",name="6. Handoff & return").click()
-        expect(status).to_be_focused()
-        page.get_by_role("button",name="2. Quote").click()
-        expect(page.locator("#rental-quote")).to_be_focused()
-        expect(body).to_contain_text("Equipment tracking is off")
-        expect(body).to_contain_text("Check alert outcome (HTTP 503)")
+        def section(label):
+            page.get_by_label("Rental section",exact=True).select_option(label=label)
+        expect(page.get_by_role("button", name="Review quote",exact=True)).to_be_visible()
+        expect(page.locator("#workspace-approval")).to_be_hidden()
+        expect(page.locator("#workspace-documents")).to_be_hidden()
+        expect(page.get_by_role("combobox")).to_have_count(1)
+        expect(page.get_by_label("Rental section",exact=True).locator("option")).to_have_count(5)
+        page.set_viewport_size({"width":1440,"height":970})
+        page.get_by_role("navigation",name="Rental sections").get_by_role("button",name="Billing").click()
+        expect(page.get_by_role("button",name="Open or create agreement")).to_be_visible()
+        page.get_by_role("button",name="Overview",exact=True).click()
+        expect(page.get_by_role("combobox")).to_have_count(0)
+        expect(page.get_by_text("Hold equipment release.",exact=False)).to_be_visible()
+        capture("overview")
+        page.locator("aside[role=alert] summary").click()
+        expect(page.get_by_text("Equipment tracking is off",exact=False)).to_be_visible()
+        page.locator("aside[role=alert] summary").click()
+        section("Approval")
+        expect(page.get_by_text("Before approval")).to_be_visible()
+        expect(page.get_by_role("button",name="Approve rental")).to_have_count(0)
+        expect(page.locator(".rd-check")).to_have_count(3)
+        expect(page.get_by_text("All checks (11)")).to_be_visible()
+        page.get_by_text("Add a note",exact=True).click()
+        page.get_by_label("Approval note").fill("Local test")
+        section("Documents")
+        section("Approval")
+        expect(page.get_by_label("Approval note")).to_have_value("Local test")
+        page.get_by_label("Approval note").fill("")
+        page.get_by_text("Add a note",exact=True).click()
+        capture("approval")
+        page.get_by_text("All checks (11)").click()
+        expect(page.locator(".rd-checks li")).to_have_count(11)
+        expect(page.locator(".rd-checks li").last).to_be_visible()
+        page.get_by_role("button",name="Open documents",exact=False).click()
+        expect(page.locator("#workspace-documents")).to_be_focused()
+        expect(page.get_by_label("Upload Driver License")).to_be_enabled()
+        expect(page.get_by_label("Upload Insurance")).to_be_enabled()
+        expect(page.get_by_role("button",name="Verify Utah License")).to_have_count(0)
+        capture("documents")
+        section("Billing")
+        expect(page.get_by_role("button",name="Open or create agreement")).to_be_visible()
+        capture("billing")
+        section("Overview")
+        page.get_by_role("button",name="Review quote",exact=True).click()
+        expect(page.locator("#workspace-quote")).to_be_focused()
+        capture("quote")
         draft = page.get_by_role("link", name="Open email draft").get_attribute("href")
         message = parse_qs(urlparse(draft).query)["body"][0]
         assert message.index("T550") < message.index("Return by May 3") < message.index("E35") < message.index("Return by May 4")
         assert all(amount in message for amount in ["$280.00","$560.00","$840.00","10:00 AM MDT"])
-        expect(status.locator("option[value=completed]")).to_have_count(0)
-        expect(page.get_by_role("button", name="Save amount")).to_be_disabled()
+        section("Overview")
+        page.get_by_text("Update rental",exact=True).click()
+        expect(page.get_by_role("button",name="Close rental")).to_have_count(0)
+        expect(page.get_by_role("button",name="Record handoff")).to_have_count(0)
+        updates=calls.count(("PATCH", "/rest/v1/rental_requests"))
+        page.once("dialog", lambda dialog: dialog.dismiss())
+        page.get_by_role("button",name="Cancel rental").click()
+        assert calls.count(("PATCH", "/rest/v1/rental_requests"))==updates
+        section("Quote")
+        expect(page.get_by_role("button", name="Save amount")).to_have_count(0)
         expect(body).not_to_contain_text("Mark Paid")
+        section("Overview")
+        page.get_by_text("Customer contact · Check Sent mail first",exact=True).click()
+        page.get_by_text("Alert details",exact=True).click()
+        expect(page.get_by_text("Check alert outcome (HTTP 503)",exact=False)).to_be_visible()
+
         page.once("dialog", lambda dialog: dialog.accept())
         page.get_by_role("button", name="I spoke with the customer").click()
         expect(body).to_contain_text("Staff recorded a conversation")
-        status.select_option("quote_sent")
+        section("Quote")
+        page.once("dialog", lambda dialog: dialog.accept())
+        page.get_by_role("button",name="Mark quote sent",exact=True).click()
         expect(body).to_contain_text("Change not confirmed")
-        expect(status).to_have_value("new")
+        expect(page.locator(".rd-summary .uc-pill")).to_have_text("New")
+        for approval_mode in ["setup", "offline", "ready"]:
+            page.reload()
+            section("Approval")
+            if approval_mode=="ready":
+                expect(page.get_by_role("button",name="Approve rental")).to_be_enabled()
+                expect(page.locator(".rd-check")).to_have_count(0)
+            else:
+                expect(page.get_by_text("Approval unavailable" if approval_mode=="offline" else "Contact support to set",exact=False)).to_be_visible()
+                expect(page.get_by_role("button",name="Approve rental")).to_have_count(0)
+        approval_mode="waiting"
+        page.goto(WEB+"/admin?request=qa-0")
+        expect(page.get_by_role("button",name="Record return",exact=True)).to_be_visible()
+        expect(page.get_by_text("Return overdue",exact=False)).to_be_visible()
+        expect(page.get_by_role("button",name="Confirm booking",exact=True)).to_have_count(0)
+        page.goto(WEB+"/admin?request=past-check")
+        section("Quote")
+        expect(page.get_by_role("button",name="Mark quote sent")).to_have_count(0)
+        expect(page.get_by_role("link",name="Open email draft")).to_have_count(0)
         assert ("POST", "/rest/v1/automation_logs") not in calls
         page.goto(WEB+"/admin?view=rentals")
         expect(page.get_by_role("heading",name="Rentals",exact=True)).to_be_visible()
         expect(page.get_by_role("list",name="Rental requests")).to_be_visible()
+        page.get_by_role("button",name="Filters",exact=True).click()
+        stage.select_option("all")
+        capture("queue")
         page.get_by_role("button",name="Menu",exact=True).click()
         expect(page.get_by_role("link",name="Settings",exact=True)).to_be_visible()
         if os.getenv("DESK_PREVIEW"):

@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  rentalStages,
+  rentalStage,
+  stageLabel,
   dailyAgenda,
   localDay,
   nextAction,
@@ -99,4 +102,28 @@ test("agenda converts timed events to Utah, sorts them and puts date-only items 
     ],
   );
   assert.equal(dailyAgenda([row], "2026-12-13", now).length, 0);
+});
+
+test("all 13 rental states map to six stages without losing cancellation or return information", () => {
+  const states = {
+    new: ["new"],
+    quoted: ["quote_sent", "deposit_pending"],
+    booked: [
+      "confirmed",
+      "scheduled_delivery",
+      "pickup_scheduled",
+      "preparing_equipment",
+    ],
+    out: ["active_rental", "return_due"],
+    returned: ["returned", "inspection"],
+    closed: ["completed", "cancelled"],
+  };
+  assert.equal(rentalStages.length, 6);
+  for (const [key, values] of Object.entries(states)) {
+    for (const status of values) assert.equal(rentalStage(status)?.key, key);
+  }
+  assert.equal(stageLabel("cancelled"), "Cancelled");
+  assert.equal(stageLabel("completed"), "Completed");
+  assert.equal(stageLabel("return_due"), "On rent");
+  assert.equal(stageLabel("unknown_state"), "unknown state");
 });

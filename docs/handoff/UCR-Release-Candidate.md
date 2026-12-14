@@ -8,15 +8,15 @@ Base `6daf113` · Implementation through `f655ae2` · Local branch `fix/r1-relea
 
 ## Jason's workflow
 
-1. Check the new request in Rentals. The queue shows a saved equipment subtotal or **Needs price review**. Select that filter under Request status to find exceptions.
+1. Check the new request in Rentals. The queue shows a saved equipment subtotal or **Needs price review**. Select that filter under **Filters → All tasks** to find exceptions.
 2. For the T550 at seven Utah days, the current fixture gives **$1,200**. Review the scheduled times and availability, then preview and send the quote once from your email app. Mark Quote sent only after sending. Changing status does not email the customer.
 3. For one item without a usable published schedule, enter a positive agreed subtotal and save. For multiple items with a missing price, hold the quote for item-by-item review. The candidate does not allocate an arbitrary total across equipment. Resaving an editable schedule uses current catalog prices and resets availability review.
 4. The saved subtotal travels into the agreement. Add any applicable deposit, delivery charge and tax before acceptance. Review the actual charge and the pricing note on the equipment schedule. The daily rate is a reference when a duration price applies.
 5. Verify the required documents, authorization evidence and availability. Finalize and issue the invoice. Saving a payment link only stores it. Share a verified link separately.
 6. Record money only after checking the external receipt. Choose the same payment method every time for that receipt. Enter its reference for all noncash payments. If a save is uncertain, refresh and reconcile against payment history. Never make a new cash entry just to retry a save.
 7. Confirm formal approval before release. Record pickup or delivery, active rental, return and completion in order. Reverse approval before a pre-release cancellation. Stop and escalate corrections to active rentals or settled payments.
-8. In Rentals, filter by **Check customer contact**. Check Sent for the matching request before sending anything. If uncertain, call. Record a verified Sent mail check or a conversation once. These actions send nothing. A Sent message could still bounce. A contact check is independent of the quote and approval. The filter covers loaded website requests in new, quote sent or deposit pending status. A missing contact history may make an older request reappear.
-9. In **Equipment and pricing**, open **Preview prices before publishing**. Try a day-rate change and verify the two-day and weekly amounts before saving. Check the lease separately. Publishing is a real change in a live environment.
+8. In Rentals, choose **Filters → All tasks → Check contact**. Check Sent for the matching request before sending anything. If uncertain, call. Record a verified Sent mail check or a conversation once. These actions send nothing. A Sent message could still bounce. A contact check is independent of the quote and approval. The filter covers loaded website requests in new, quote sent or deposit pending status. A missing contact history may make an older request reappear.
+9. In **Settings → Price editor**, open **Preview prices before publishing**. Try a day-rate change and verify the two-day and weekly amounts before saving. Check the lease separately. Publishing is a real change in a live environment.
 10. **Recorded** means a business action committed. **Unverified** marks prior log entries. Neither proves that a message reached the customer. Check the request queue directly until inbox delivery is demonstrated.
 
 ## Decisions before rollout
