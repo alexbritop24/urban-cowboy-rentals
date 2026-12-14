@@ -13,6 +13,7 @@ import {
 
 interface RentalApprovalChecklistProps {
   rentalRequestId: string;
+  rentalStatus: string | null;
   canEditItems: boolean;
   onOpen: (panel: "documents" | "agreement" | "quote") => void;
   revision: string;
@@ -86,6 +87,7 @@ const errorMessage = (error: unknown): string =>
 
 export default function RentalApprovalChecklist({
   rentalRequestId,
+  rentalStatus,
   onChecklist,
   onOpen,
   revision,
@@ -368,7 +370,7 @@ export default function RentalApprovalChecklist({
       {canApprove && (
         <div className="mt-3">{button("approve", "Approve rental", true)}</div>
       )}
-      {actions.canReverse && <div>{button("reverse", "Reverse approval")}</div>}
+      {actions.canReverse && !["active_rental", "return_due", "returned", "inspection", "completed"].includes(rentalStatus ?? "") && <div>{button("reverse", "Reverse approval")}</div>}
     </section>
   );
 }

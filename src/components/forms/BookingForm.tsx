@@ -1,3 +1,4 @@
+import { availabilityProblem } from "../../services/equipmentAvailability";
 import { useRentalPrices } from "../../hooks/useRentalPrices";
 import { publishedPrice } from "../../domain/pricing/publishedRates";
 import { formatDocumentCurrency } from "../../utils/documentPresentation";
@@ -111,25 +112,6 @@ export const RentalRequestForm = ({ onCreated, contact }: { contact?: RenterCont
     : "Equipment estimate " + formatDocumentCurrency(estimate.total) + " · " + estimate.basis;
   const rentalDuration = calculateRentalDuration(pickupDateIso, returnDateIso);
 
-  const checkAvailabilityConflict = async (
-    equipmentRequested: string,
-    pickupDate: string,
-    returnDate: string
-  ) => {
-    const { data, error } = await publicSupabase
-      .rpc("has_rental_request_conflict", {
-        requested_equipment_name: equipmentRequested,
-        requested_pickup: pickupDate,
-        requested_return: returnDate,
-      });
-
-    if (error) {
-      return null;
-    }
-
-    return typeof data === "boolean" ? data : null;
-  };
-
   const handleChange = (
     e:
       | React.ChangeEvent<HTMLInputElement>
@@ -175,21 +157,13 @@ export const RentalRequestForm = ({ onCreated, contact }: { contact?: RenterCont
     setIsSubmitting(true);
 
     try {
-      const hasConflict = await checkAvailabilityConflict(
-        formData.equipmentRequested,
-        pickupDateIso,
-        returnDateIso
-      );
-
-      if (hasConflict === null) {
-        setBookingError("We could not check availability. Your details are still here. Please retry or call us.");
-        return;
-      }
-
-      if (hasConflict) {
-        setBookingError(
-          "This equipment is already booked during the selected dates. Please choose another time or contact Urban Cowboy Rentals."
-        );
+      const problem = await availabilityProblem([{
+        equipmentName: formData.equipmentRequested,
+        startDate: pickupDateIso,
+        endDate: returnDateIso,
+      }]);
+      if (problem) {
+        setBookingError(problem);
         return;
       }
 

@@ -1,3 +1,4 @@
+import { localDay } from "./rentalDesk.ts";
 import type { DeskRental } from "./rentalDesk";
 import type { RentalApprovalChecklist } from "../domain/models/rentalApproval";
 
@@ -76,18 +77,20 @@ export function buildFleet(
     groups.set(item.id, { name: item.name, units: new Map() });
   const review = new Set<FleetRecord>();
   for (const r of records) {
-    if (["cancelled", "completed", "returned", "inspection"].includes(r.status))
+    if (r.status === "completed" || r.approval_status === "reversed" ||
+        (r.status === "cancelled" && r.approval_status !== "approved"))
       continue;
+    if (r.status === "cancelled") review.add(r);
     const agreements = r.rental_agreements.filter(
       (a) => a.status !== "cancelled",
     );
-    const lines = agreements.length
-      ? agreements.flatMap((a) => a.agreement_items)
-      : r.rental_request_items;
+    const schedule = agreements.flatMap((a) => a.agreement_items);
+    if (agreements.length && !schedule.length) review.add(r);
+    const lines = schedule.length ? schedule : r.rental_request_items;
     if (!lines.length || agreements.length > 1) review.add(r);
     for (const line of lines) {
       const key = line.equipment_id;
-      // The approval RPC uses closed UTC dates, including the return day.
+      // The approval RPC uses inclusive Utah dates, including the return day.
       if (
         !key ||
         !Number.isFinite(Date.parse(line.start_date)) ||
@@ -97,8 +100,8 @@ export function buildFleet(
         review.add(r);
         continue;
       }
-      const start = new Date(line.start_date).toISOString().slice(0, 10);
-      const end = new Date(line.end_date).toISOString().slice(0, 10);
+      const start = localDay(line.start_date);
+      const end = localDay(line.end_date);
       const unit = line.serial_number?.trim().toUpperCase() || "";
       const out = ["active_rental", "return_due"].includes(r.status);
       const booked =
@@ -109,17 +112,11 @@ export function buildFleet(
           "pickup_scheduled",
           "scheduled_delivery",
         ].includes(r.status);
-      const state = out
-        ? Date.parse(line.end_date) < now
-          ? "Late"
-          : "On rent"
-        : r.approval_status === "reversed"
-          ? "Review"
-          : booked
-            ? "Booked"
-            : agreements.length
-              ? "Agreement"
-              : "Inquiry";
+      const state = ["returned", "inspection"].includes(r.status)
+        ? "Inspection"
+        : out
+          ? Date.parse(line.end_date) < now ? "Late" : "On rent"
+          : booked ? "Booked" : agreements.length ? "Held" : "Inquiry";
       if (!groups.has(key))
         groups.set(key, { name: line.equipment_name, units: new Map() });
       const units = groups.get(key)!.units;

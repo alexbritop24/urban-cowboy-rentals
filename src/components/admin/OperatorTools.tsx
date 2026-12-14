@@ -34,7 +34,8 @@ async function readFleet() {
       { count: "exact" },
     )
     .or("is_test_data.is.null,is_test_data.eq.false")
-    .not("status", "in", "(cancelled,completed,returned,inspection)")
+    .neq("status", "completed")
+    .or("status.neq.cancelled,approval_status.eq.approved")
     .order("id");
   if (error || !data || count !== data.length) throw new Error();
   return data as unknown as FleetRecord[];
@@ -107,7 +108,7 @@ function CalendarGrid({ rows, now }: { rows: FleetRecord[]; now: number }) {
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState("");
   const [filter, setFilter] = useState("");
-  const today = new Date(now).toISOString().slice(0, 10);
+  const today = localDay(new Date(now).toISOString());
   const days = Array.from({ length: 7 }, (_, i) =>
     shiftDay(today, offset * 7 + i),
   );
@@ -130,8 +131,8 @@ function CalendarGrid({ rows, now }: { rows: FleetRecord[]; now: number }) {
   return (
     <>
       <p>
-        UTC dates include the return day. Check Utah times in each rental and
-        verify availability before booking.
+        Utah dates include the return day. Inquiries leave equipment available.
+        An open agreement holds it.
       </p>
       {review.length > 0 && (
         <details className="op-review">
@@ -208,15 +209,15 @@ function CalendarGrid({ rows, now }: { rows: FleetRecord[]; now: number }) {
                 {days.map((day) => {
                   const slots = m.slots.filter(
                     (s) =>
-                      s.start <= day && (day <= s.end || s.state === "Late"),
+                      s.start <= day && (day <= s.end || s.state === "Late" || s.state === "Inspection"),
                   );
                   const key = m.key + day;
-                  const state =
-                    slots.length > 1
-                      ? "Overlap"
-                      : slots[0]?.state === "Late" && day < today
-                        ? "On rent"
-                        : slots[0]?.state;
+                  const holds = slots.filter(s => s.state !== "Inquiry");
+                  const state = holds.length > 1
+                    ? "Overlap"
+                    : holds[0]?.state === "Late" && day < today
+                      ? "On rent"
+                      : holds[0]?.state ?? slots[0]?.state;
                   return (
                     <td key={day} data-today={day === today}>
                       {!slots.length ? (
@@ -256,8 +257,8 @@ function CalendarGrid({ rows, now }: { rows: FleetRecord[]; now: number }) {
       </div>
       {!filtered.length && <p>No matching equipment.</p>}
       <p>
-        Blank days show no recorded activity. Inquiries and overlaps need
-        review. A late unit stays flagged until its return is recorded.
+        Blank days show no recorded activity. Late equipment stays on hold
+        through inspection until you close the rental.
         Equipment without a serial is grouped by type.
       </p>
     </>

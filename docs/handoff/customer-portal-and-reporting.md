@@ -1,5 +1,7 @@
 # Customer accounts and rental totals
 
+**December 14 update.** See [Rental reliability](UCR-Reliability.md) for the current migration sequence, calendar rules and T550 review. It supersedes earlier activation and rehearsal guidance.
+
 Preview instructions for the release candidate. The hosted database, upload service and website need a coordinated release.
 
 ## For Jason
@@ -20,7 +22,7 @@ When the quote is marked sent or a deposit is pending, check **My documents** fo
 
 ## Rollout and recovery for Apex
 
-1. Use a separate staging project with synthetic data and a verified restore point. Check migrations in order through `20261214000100_customer_portal.sql`, including the December prerequisites. Rehearse the guarded insurance RPC and frontend together. This migration removes authenticated execution of the old unversioned insurance review. A stale client will fail that action and must be refreshed.
+1. Use a separate staging project with synthetic data and a verified restore point. Check migrations in order through `20261214000300_equipment_exhibit_review.sql`, including the December prerequisites. Rehearse the guarded insurance RPC and frontend together. This migration removes authenticated execution of the old unversioned insurance review. A stale client will fail that action and must be refreshed.
 2. Keep the rental-documents bucket private. Configure the new function `customer-rental-documents` with JWT verification. It uses the existing Supabase function secrets and an approved private HTTPS scanner configured by `CUSTOMER_DOCUMENT_SCAN_URL` and `CUSTOMER_DOCUMENT_SCAN_TOKEN`. The scanner receives binary POSTs with bearer authorization, without customer contact fields, and must return 2xx JSON with clean set to true within 15 seconds. No redirects. Verify provider retention, logs, abuse limits, access, deletion policy and privacy notice before collecting real IDs. The client flag alone cannot restrict direct API access.
 3. Test the scanner from staging, including a rejected scan, auth failure, timeout, multipart content length and safe storage cleanup. Check two distinct confirmed accounts and an unconfirmed account. Test duplicate submissions, denial after approval and cancellation, a staff rejection, a replacement, a stale review and successful fresh review. Confirm that switching accounts clears prefill and cannot expose another history. Verify a real confirmation and recovery round trip using authorized test inboxes.
 4. Only after those checks enable `VITE_ENABLE_CUSTOMER_DOCUMENT_UPLOADS=true` for the intended build. Multi-item intake retains its own rollout switch. Confirm current and prior year figures against known completions, including a year boundary. Confirm the owner can operate without help. Obtain release approval before production changes.

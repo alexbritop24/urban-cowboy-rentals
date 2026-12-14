@@ -1,13 +1,18 @@
 -- Read-only inventory for the November baseline and later. Returns no customer fields.
 begin read only;
 select
-  (select enabled from private.release_feature_flags where feature_key='multi_item_rental_requests') as item_tracking,
+  (select enabled from private.release_feature_flags where feature_key='multi_item_rental_requests') as multi_item_enabled,
+  exists(select from pg_trigger where tgrelid='public.rental_requests'::regclass
+    and tgname='complete_single_item' and tgenabled in ('O','A') and tgdeferrable and tginitdeferred
+    and tgfoid=to_regprocedure('private.complete_single_item()')
+    and strpos(pg_get_functiondef(tgfoid),'multi_item_rental_requests')=0) as independent_single_item_trigger,
+  to_regprocedure('private.unit_is_held(uuid,text,text,timestamptz,timestamptz)') is not null as unit_hold_rule,
   (select configuration_value from private.rental_approval_configuration where configuration_key='payment_policy') as payment_rule,
   exists(select from public.agreement_clauses where clause_key='ucr-approved-equipment-lease-20261014'
     and version=1 and encode(sha256(convert_to(body,'UTF8')),'hex')=
     'f3f0d057823469faf5abb91d2face3c14fa19f0b4d158bfe57e811130d914be6') as october_source,
   (select count(*) from public.agreement_clauses where enabled) as enabled_clauses,
-  exists(select from public.agreement_clauses where enabled and clause_key='ucr-bobcat-rates-20261213') as revised_exhibit_active,
+  exists(select from public.agreement_clauses where enabled and clause_key='ucr-equipment-20261214') as revised_exhibit_active,
   exists(select from information_schema.columns where table_schema='public' and table_name='rental_requests'
     and column_name='is_test_data' and data_type='boolean' and is_nullable='NO') as test_marker,
   strpos(pg_get_functiondef(to_regprocedure('public.create_rental_agreement_for_request(uuid)')),

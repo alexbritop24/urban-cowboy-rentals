@@ -135,6 +135,8 @@ def check(browser, dist, multi):
             data = dict(items=False, payment="unconfigured", paymentsReady=False, contactReady=False)
         elif path.endswith("/confirm_request_contact"):
             data = {"method": "spoke", "created_at": "2026-12-11T18:00:00Z"}
+        elif multi and path.endswith("/has_rental_request_conflict"):
+            data = req.post_data_json["requested_equipment_name"] == "Electric Scissor Lift"
         elif req.method == "PATCH" or path.endswith("/has_rental_request_conflict"):
             data, code = {"message": "Synthetic failure"}, 500
         elif path.endswith("/rental_requests") and req.method == "GET":
@@ -221,6 +223,16 @@ def check(browser, dist, multi):
         expect(page.get_by_text("$560.00", exact=True)).to_have_count(2)
         page.get_by_text("+ Add equipment").first.click()
         expect(dates).to_have_count(4)
+        for label, value in [("Full name","Demo Renter"),("Phone","8015550100"),("Email","qa@example.test")]:
+            page.get_by_label(label,exact=True).fill(value)
+        page.locator("form select").filter(has=page.locator("option[value=scissor-lift]")).nth(1).select_option("scissor-lift")
+        dates.nth(2).fill("2027-05-03T11:00")
+        dates.nth(3).fill("2027-05-04T11:00")
+        page.locator("form input[type=checkbox]").last.check()
+        page.locator("form button[type=submit]").last.click()
+        expect(body).to_contain_text("Electric Scissor Lift is unavailable")
+        assert calls.count(("POST", "/rest/v1/rpc/has_rental_request_conflict")) == 2
+        assert ("POST", "/rest/v1/rpc/create_rental_request_with_items") not in calls
     else:
         expect(body).to_contain_text("$1,200.00")
         for field, value in [("fullName", "Synthetic QA"), ("email", "qa@example.test"), ("phone", "8015550100")]:
@@ -356,7 +368,7 @@ def check(browser, dist, multi):
         expect(page.get_by_text("Hold equipment release.",exact=False)).to_be_visible()
         capture("overview")
         page.locator("aside[role=alert] summary").click()
-        expect(page.get_by_text("Equipment tracking is off",exact=False)).to_be_visible()
+        expect(page.get_by_text("Single-machine tracking needs verification",exact=False)).to_be_visible()
         page.locator("aside[role=alert] summary").click()
         section("Approval")
         expect(page.get_by_text("Before approval")).to_be_visible()
@@ -547,7 +559,7 @@ def check(browser, dist, multi):
             page.goto(WEB + "/admin?view="+view)
             expect(page.locator(".uc-brand img")).to_be_visible()
             if view=="fleet":
-                expect(body).to_contain_text("Overlap")
+                expect(body).to_contain_text("Inquiry")
                 expect(body).to_contain_text("Late")
             else:
                 expect(body).to_contain_text("$1,385.00")
@@ -558,7 +570,7 @@ def check(browser, dist, multi):
                     page.screenshot(path=os.environ["DESK_PREVIEW"]+"/"+view+"-"+str(width)+".png",animations="disabled")
             if view=="fleet":
                 page.get_by_label("Find equipment").fill("T550")
-                page.get_by_role("button",name="2024 Bobcat T550 Track Loader 2027-05-02 Overlap").click()
+                page.get_by_role("button",name="2024 Bobcat T550 Track Loader 2027-05-02 Inquiry").click()
                 expect(body).to_contain_text("Morgan Reed")
                 expect(body).not_to_contain_text("Scissor Lift")
             else:

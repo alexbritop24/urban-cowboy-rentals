@@ -1,14 +1,10 @@
-const CALENDAR_DATE_PREFIX = /^(\d{4}-\d{2}-\d{2})/;
+const utah = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Denver" });
 
-const calendarDateKey = (value: string): string | null => {
-  const directMatch = CALENDAR_DATE_PREFIX.exec(value);
-  if (directMatch?.[1]) return directMatch[1];
-
+export function calendarDateKey(value: string): string | null {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
   const parsed = Date.parse(value);
-  return Number.isNaN(parsed)
-    ? null
-    : new Date(parsed).toISOString().slice(0, 10);
-};
+  return Number.isFinite(parsed) ? utah.format(parsed) : null;
+}
 
 /**
  * Release 1 availability uses inclusive calendar-date ranges. Browser callers

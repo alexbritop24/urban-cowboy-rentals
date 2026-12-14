@@ -11,8 +11,11 @@ export default function DeskReadiness({ warning }: { warning: string }) {
         const { data, error } = await supabase.rpc("get_rental_desk_readiness");
         if (error || typeof data?.items !== "boolean") throw new Error();
         const messages = [];
-        if (!data.items) messages.push("Equipment tracking is off. New requests may be missing equipment.");
-        else if (!applicationFeatureFlags.multiItemRentalRequests)
+        if (data.singleItemTracking !== true)
+          messages.push("Single-machine tracking needs verification. Check the equipment line on each request.");
+        if (!data.items && applicationFeatureFlags.multiItemRentalRequests)
+          messages.push("Multi-item booking is unavailable. Take requests by phone.");
+        if (data.items && !applicationFeatureFlags.multiItemRentalRequests)
           messages.push("This version cannot edit multiple items. Check the equipment before quoting.");
         if (!["deposit_required","invoice_paid"].includes(data.payment))
           messages.push("The payment rule for approval is missing.");

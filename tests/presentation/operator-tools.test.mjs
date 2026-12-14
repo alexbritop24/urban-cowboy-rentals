@@ -46,13 +46,13 @@ test("fleet honors agreement dates, separates serials and identifies late units"
   );
   assert.equal(result.machines.length, 2);
   assert.equal(result.machines[0].slots.length, 2);
-  assert.equal(result.machines[0].slots[0].start, "2027-05-02");
+  assert.equal(result.machines[0].slots[0].start, "2027-05-01");
   assert.equal(result.machines[1].slots[0].state, "Late");
 });
 test("fleet separates pending requests, cancelled orders and missing item schedules", () => {
   const result = buildFleet(
     [
-      { ...r, status: "cancelled" },
+      { ...r, status: "cancelled", approval_status: "pending" },
       {
         ...r,
         id: "b",
@@ -138,4 +138,12 @@ test("guide follows the server checklist and never assumes permission to release
     guideStep({ ...r, approval_status: "reversed" }, all)[0],
     "approval",
   );
+});
+
+test("fleet distinguishes open paperwork and return inspection from released machines",()=>{
+  const draft={...r,status:"new",approval_status:"pending",
+    rental_agreements:[{status:"draft",agreement_items:[line]}]};
+  const visible=buildFleet([draft,{...r,status:"inspection"},{...r,status:"completed"},
+    {...r,approval_status:"reversed"}],[],Date.parse("2027-05-02T00:00Z"));
+  assert.deepEqual(visible.machines[0].slots.map(x=>x.state),["Held","Inspection"]);
 });

@@ -23,7 +23,6 @@ import RentalRequestQueue from "../components/admin/RentalRequestQueue";
 import { RentalRequestForm } from "../components/forms/BookingForm";
 
 import RentalDocumentWorkflowSection from "../components/documents/RentalDocumentWorkflowSection";
-import { rentalDateRangesOverlapInclusive } from "../domain/availability/rentalAvailability";
 import { DeskNavigation, DeskOverview } from "../components/admin/RentalDesk";
 import { schedule, rentalStages, rentalStage } from "../utils/rentalDesk";
 import SEO from "../components/seo/SEO";
@@ -394,104 +393,12 @@ const AdminDashboardPage = () => {
     setSort(["out","returns","late"].includes(key) ? "end" : "recent");
   };
 
-const hasDateConflict = (
-  currentRequestId: string,
-  equipmentRequested: string,
-  pickupDate: string,
-  returnDate: string
-) => {
-  return requests.some((request) => {
-    if (request.id === currentRequestId) return false;
-    if (request.approval_status === "reversed") return false;
-    if (
-      request.approval_status !== "approved" &&
-      request.status === "cancelled"
-    ) {
-      return false;
-    }
-
-    if (request.equipment_requested !== equipmentRequested) {
-      return false;
-    }
-
-    if (!request.pickup_date || !request.return_date) {
-      return false;
-    }
-
-    return rentalDateRangesOverlapInclusive(
-      pickupDate,
-      returnDate,
-      request.pickup_date,
-      request.return_date
-    );
-     });
-    };
-
+  // Dates change only through the equipment schedule, which invalidates the old check.
   const updateRequestField = async (
     requestId: string,
-    field: keyof RentalRequest,
-    value: string | number | null
+    field: "assigned_to" | "priority" | "delivery_status" | "availability_notes",
+    value: string
   ) => {
-
-    if (
-  field === "pickup_date" ||
-  field === "return_date"
-) {
-  const currentRequest = requests.find(
-    (request) => request.id === requestId
-  );
-
-  if (!currentRequest) return;
-
-  const pickupDate =
-    field === "pickup_date"
-      ? value
-      : currentRequest.pickup_date;
-
-  const returnDate =
-    field === "return_date"
-      ? value
-      : currentRequest.return_date;
-
-  if (
-  pickupDate &&
-  returnDate &&
-  hasDateConflict(
-    requestId,
-    currentRequest.equipment_requested,
-    String(pickupDate || ""),
-    String(returnDate || "")
-  )
-) {
-  await supabase
-    .from("rental_requests")
-    .update({
-      availability_status: "conflict",
-      availability_notes:
-        "Automatic conflict detected with another booking.",
-    })
-    .eq("id", requestId);
-
-  setRequests((prev) =>
-    prev.map((request) =>
-      request.id === requestId
-        ? {
-            ...request,
-            availability_status: "conflict",
-            availability_notes:
-              "Automatic conflict detected with another booking.",
-          }
-        : request
-    )
-  );
-
-  setAdminNotice(
-  "Equipment conflict detected. Availability status updated to CONFLICT."
-);
-
-  return;
-}
-}   
     setUpdatingId(requestId);
 
     const { data, error } = await supabase

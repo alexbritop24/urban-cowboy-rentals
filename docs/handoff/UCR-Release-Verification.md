@@ -1,5 +1,7 @@
 # Rental desk release verification
 
+**December 14 update.** See [Rental reliability](UCR-Reliability.md) for the current migration sequence, calendar rules and T550 review. It supersedes earlier activation and rehearsal guidance.
+
 **December 13, 2026 · Hold production.** This update supersedes the database, quote and intake alert instructions in the December 12 review. Nothing in this branch authorizes production changes or customer messages.
 
 ## Jason's checklist
@@ -12,7 +14,7 @@
 
 ## Database reconciliation for Apex
 
-Run the read-only inventory in `supabase/operations/rental-desk-preflight.sql` on the intended project. Compare version history, grants, trigger definitions and schema against the baseline on a sanitized staging clone. The observed hosted ledger had 16 entries. This candidate contains 27 migrations. The October 14 source matched byte for byte, the November 4 non-null test flag was present, and the November 5 draft function marker was present. Those three signals warrant checking the full objects before reconciling history. Do not replay the entire directory or mark versions applied based only on markers.
+Run the read-only inventory in `supabase/operations/rental-desk-preflight.sql` on the intended project. Compare version history, grants, trigger definitions and schema against the baseline on a sanitized staging clone. The observed hosted ledger had 16 entries. The December 13 candidate contained 27 migrations. The October 14 source matched byte for byte, the November 4 non-null test flag was present, and the November 5 draft function marker was present. Those three signals warrant checking the full objects before reconciling history. Do not replay the entire directory or mark versions applied based only on markers.
 
 The December 13 inventory found 11 early-stage requests without item rows. All return dates were in the past. Two records were marked test, three already had agreements, and one lacked an exact active catalog match. Categories overlap. Check individually without bulk repricing, automatic customer messages or changes to signed history. The two test records stay outside the default operational queue.
 

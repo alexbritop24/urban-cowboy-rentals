@@ -335,6 +335,7 @@ test("shared document presentation preserves authoritative labels and determinis
   );
   assert.equal(formatDocumentDateTime(null), "Not recorded");
   assert.equal(formatDocumentCurrency(120, "USD"), "$120.00");
+  assert.equal(formatDocumentSerial("B57T133070"), "B57T133070");
   assert.equal(formatDocumentSerial("WNCRD12AEPUM06214"), "WNCRD1 2AEPUM 06214");
 });
 

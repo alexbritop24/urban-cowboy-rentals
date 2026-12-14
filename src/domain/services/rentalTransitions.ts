@@ -17,7 +17,7 @@ export const nextRentalStates = (current: string, approval: string, quoted: bool
       pickup_scheduled: ["active_rental"],
       active_rental: ["return_due", "returned"],
       return_due: ["returned"],
-      returned: ["inspection", "completed"],
+      returned: ["inspection"],
       inspection: ["completed"],
     };
     for (const state of steps[current] ?? []) next.add(state);

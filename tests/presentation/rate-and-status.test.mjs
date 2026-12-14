@@ -40,7 +40,7 @@ test("only authorized next steps are offered", () => {
   assert.ok(!nextRentalStates("confirmed","reversed",true).includes("active_rental"));
   assert.ok(nextRentalStates("confirmed","approved",true).includes("active_rental"));
   assert.ok(!nextRentalStates("active_rental","approved",true).includes("completed"));
-  assert.ok(nextRentalStates("returned","approved",true).includes("completed"));
+  assert.deepEqual(nextRentalStates("returned","approved",true),["returned","inspection"]);
   assert.deepEqual(nextRentalStates("completed","approved",true),["completed"]);
 });
 
@@ -51,7 +51,7 @@ test("October suggestions and review use the actual snapshot and the whole order
   const terms = [{category:"ucr_document_v1",body:JSON.stringify({sourceSha256:"06344564c4b9e69807e970eb4b7fae8dd2e8c77f059220687602718719f3e2ac"})}];
   const week = {equipmentId:"bobcat-t550-skid-steer",quantity:1,dailyRate:280,billableDays:7,lineTotal:1200};
   assert.equal(needsLeaseReview([week],terms),true);
-  assert.equal(needsLeaseReview([{...week,billableDays:2,lineTotal:560}],terms),false);
+  assert.equal(needsLeaseReview([{...week,billableDays:2,lineTotal:560}],terms),true);
   assert.equal(needsLeaseReview([week],[]),false);
   assert.equal(suggestedDeposit([week,{quantity:2,equipmentId:"kobalt-hand-tamper"}],terms),1100);
   assert.equal(suggestedDeposit([week,{quantity:1,equipmentId:"scissor-lift"}],terms),null);
@@ -73,7 +73,14 @@ test("the proposed Bobcat exhibit uses frozen duration prices and keeps other ho
   for(const days of [1,2,5,7,8,14,21,28,29]){
     const dates=schedule(days*24);
     const line={...dates,equipmentId:"bobcat-t550-skid-steer",dailyRate:280,billableDays:days,lineTotal:publishedLineTotal(dates)};
-    assert.equal(needsLeaseReview([line],terms),false);
+    assert.equal(needsLeaseReview([line],terms),true);
+    const blocks = [];
+    blocks[221]={title:"EXHIBIT A"};
+    blocks[222]={rows:[[],[],["Bobcat T550","test-unit"]]};
+    const corrected=[{...terms[0],body:JSON.stringify({...JSON.parse(terms[0].body),blocks,equipmentExhibit:"t550-20261214"})}];
+    assert.equal(needsLeaseReview([{...line,serialNumber:"test-unit"}],corrected),false);
+    assert.equal(needsLeaseReview([{...line,serialNumber:"different-unit"}],corrected),true);
+    assert.equal(needsLeaseReview([{...line,serialNumber:"test-unit",lineTotal:1}],corrected),true);
     assert.equal(needsLeaseReview([{...line,lineTotal:line.lineTotal+1}],terms),true);
     assert.equal(needsLeaseReview([{...line,equipmentId:"lamar-telescopic-dump-9-ton"}],terms),true);
   }

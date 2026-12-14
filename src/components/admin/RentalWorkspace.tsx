@@ -343,6 +343,7 @@ export default function RentalWorkspace({
         hidden={panel !== "approval"}
       >
         <RentalApprovalChecklist
+          rentalStatus={r.status}
           rentalRequestId={r.id}
           onStateChange={onRefresh}
           onChecklist={setCheck}

@@ -2,7 +2,7 @@ import { publishedLineTotal } from "./publishedRates.ts";
 import type { AgreementItem } from "../models/agreementItem";
 
 const octoberSource = "06344564c4b9e69807e970eb4b7fae8dd2e8c77f059220687602718719f3e2ac";
-type Line = Pick<AgreementItem, "equipmentId" | "quantity" | "dailyRate" | "lineTotal" | "billableDays" | "startDate" | "endDate">;
+type Line = Pick<AgreementItem, "equipmentId" | "serialNumber" | "quantity" | "dailyRate" | "lineTotal" | "billableDays" | "startDate" | "endDate">;
 type Clause = { category: string; body: string };
 
 function hasOctoberExhibit(clauses: Clause[]) {
@@ -13,8 +13,21 @@ function hasOctoberExhibit(clauses: Clause[]) {
   });
 }
 
+export function hasT550Mismatch(items: Line[], clauses: Clause[]) {
+  if (!hasOctoberExhibit(clauses)) return false;
+  return items.some(item => {
+    if (item.equipmentId !== "bobcat-t550-skid-steer") return false;
+    if (clauses.length !== 1 || !item.serialNumber) return true;
+    const doc = JSON.parse(clauses[0].body);
+    const row = doc.blocks?.[222]?.rows?.[2];
+    return doc.equipmentExhibit !== "t550-20261214" || doc.blocks?.[221]?.title !== "EXHIBIT A"
+      || row?.[0] !== "Bobcat T550" || row?.[1] !== item.serialNumber;
+  });
+}
+
 export function needsLeaseReview(items: Line[], clauses: Clause[]) {
   if (!hasOctoberExhibit(clauses)) return false;
+  if (hasT550Mismatch(items, clauses)) return true;
   const revised = clauses.length === 1 && JSON.parse(clauses[0].body)?.rateExhibit === "bobcat-20261213";
   return items.some(item => {
     switch (item.equipmentId) {

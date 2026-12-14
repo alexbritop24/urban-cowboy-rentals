@@ -96,7 +96,10 @@ test("latest migrations preserve a weekly price through acceptance, receipt retr
   await move("pickup_scheduled");
   await move("active_rental");
   await expectDatabaseError(() => move("completed"),"invalid rental transition");
+  await expectDatabaseError(()=>staff("select public.reverse_rental_approval($1,'too late')"),"left the yard");
   await move("returned");
+  await expectDatabaseError(()=>move("completed"),"inspection");
+  await move("inspection");
   await move("completed");
   const perf=async()=> (await staff("select get_rental_performance() as data",[])).rows[0].data;
   const counts=await perf();
@@ -215,7 +218,7 @@ test("guest and verified account intake receive server prices without widening t
   assert.ok(result.rows.every(row=>Number(row.quote_amount)===1200 && Number(row.published_total)===1200));
 });
 
-test("disabled rollout does not silently enable items or incomplete agreements", async t => {
+test("single-machine intake stays operational with multi-item orders disabled", async t => {
   const db=await currentDatabase(t);
   await db.exec("update private.release_feature_flags set enabled=false where feature_key='multi_item_rental_requests'");
   await expectDatabaseError(()=>createRequest(db,"Off",60,7),"not enabled");
@@ -225,8 +228,9 @@ test("disabled rollout does not silently enable items or incomplete agreements",
     equipment_requested:"2024 Bobcat T550 Track Loader",source:"walk_in",customer_type:"individual",
     pickup_date:isoDaysFromNow(30),return_date:isoDaysFromNow(37),fulfillment_type:"Pickup"
   })]);
-  assert.equal((await db.query("select * from rental_request_items")).rows.length,0);
-  await expectDatabaseError(()=>createAgreement(db,id),"equipment record");
+  assert.equal((await db.query("select * from rental_request_items")).rows.length,1);
+  await issue(db,id);
+  await expectDatabaseError(()=>createRequest(db,"StillOff",60,7),"not enabled");
 });
 
 test("October lease with conflicting weekly prices cannot be accepted", async t => {
@@ -271,12 +275,12 @@ test("empty rehearsal enables item tracking and paid approval, and the separate 
   const op=await readFile(new URL("../../supabase/operations/rehearse-rental-desk.sql",import.meta.url),"utf8");
   const ready=async()=> (await callStaffRpc(db,"select get_rental_desk_readiness() as flags")).rows[0].flags;
   await db.exec("update private.release_feature_flags set enabled=false where feature_key='multi_item_rental_requests'");
-  assert.deepEqual(await ready(), {items:false,payment:"unconfigured",contactReady:true,paymentsReady:true});
+  assert.deepEqual(await ready(), {items:false,singleItemTracking:true,payment:"unconfigured",contactReady:true,paymentsReady:true});
   const original=(await db.query("select body from agreement_clauses where enabled")).rows[0].body;
   await expectDatabaseError(()=>db.exec(op),"disposable");
   await db.exec("rollback; set ucr.disposable_rehearsal='synthetic'");
   await db.exec(op);
-  assert.deepEqual(await ready(), {items:true,payment:"invoice_paid",contactReady:true,paymentsReady:true});
+  assert.deepEqual(await ready(), {items:true,singleItemTracking:true,payment:"invoice_paid",contactReady:true,paymentsReady:true});
   assert.equal((await db.query("select body from agreement_clauses where version=1 and category='ucr_document_v1'")).rows[0].body,original);
   const id=await createRequest(db,"Revised",60,7);
   const invoice=await issue(db,id);
@@ -284,6 +288,9 @@ test("empty rehearsal enables item tracking and paid approval, and the separate 
   assert.equal(Number(row.subtotal),1200);
   const doc=JSON.parse(row.clause_snapshot[0].body);
   assert.equal(doc.approvalDate,undefined);
+  const serial=(await db.query("select serial_number from invoice_items where invoice_id=$1",[invoice])).rows[0].serial_number;
+  assert.equal(doc.blocks[222].rows[2][1],serial);
+  assert.equal(doc.equipmentExhibit,"t550-20261214");
   assert.match(doc.blocks[226].text,/1,200.00 per 7 days/);
   assert.equal(doc.blocks[227].rows.some(r=>r[0].includes("Bobcat")),false);
   await expectDatabaseError(()=>db.exec(op),"disposable");
@@ -426,4 +433,66 @@ test("portal isolates profiles and documents and rechecks each replacement befor
   await callStaffRpc(db,"update rental_requests set is_test_data=true where id=$1",[id]);
   await asUser(owner);
   assert.deepEqual(await history(),[]);
+});
+
+test("one Utah calendar for agreements, inquiries, mixed orders and inspection holds", async t => {
+  const db = await currentDatabase(t);
+  const id = await createRequest(db,"Calendar",60,7);
+  const staff = (sql,args=[id]) => callStaffRpc(db,sql,args);
+  const start=isoDaysFromNow(60), end=isoDaysFromNow(67);
+  const hour = (at,h) => new Date(Date.parse(at)+h*3600000).toISOString();
+  const line = (equipment_id,stop) => ({equipment_id,quantity:1,start_date:start,end_date:stop});
+  const t550="2024 Bobcat T550 Track Loader";
+  const busy = async (at, name=t550) => {
+    await setRole(db,"anon");
+    try {
+      return (await db.query("select has_rental_request_conflict($1,$2,$3) as busy",
+        [name,at,hour(at,24)])).rows[0].busy;
+    } finally { await resetRole(db); }
+  };
+  const other=await createRequest(db,"Second",60,1);
+  const verify = async () => {
+    await staff("select confirm_rental_request_initial_availability($1,'Synthetic check')",[other]);
+    return (await db.query("select availability_status from rental_requests where id=$1",[other])).rows[0].availability_status;
+  };
+  assert.equal(await busy(start),false);
+  assert.equal(await verify(),"available");
+  const replace=items=>staff("select replace_rental_request_items($1,$2::jsonb,'{}')",[id,JSON.stringify(items)]);
+  await expectDatabaseError(()=>replace([line("bobcat-t550-skid-steer",end),
+    {...line("bobcat-t550-skid-steer",hour(end,24)),start_date:hour(end,11)}]),"overlapping");
+  await replace([line("bobcat-t550-skid-steer",end),line("bobcat-e35r2-compact-excavator",isoDaysFromNow(61))]);
+  const invoice=await issue(db,id);
+  assert.equal(await busy(start),true);
+  assert.equal(await verify(),"conflict");
+  await expectDatabaseError(()=>createAgreement(db,other),"conflict");
+  assert.equal(await busy(hour(end,7)),true);
+  assert.equal(await busy(hour(end,11)),true);
+  assert.equal(await busy(hour(end,24)),false);
+  assert.equal(await busy(hour(end,7),"2025 Bobcat E35 Compact Excavator"),false);
+  await db.exec("update private.rental_approval_configuration set configuration_value='invoice_paid' where configuration_key='payment_policy'");
+  await staff("select post_invoice_payment($1,$2,1480,'cash',null,null)",[randomUUID(),invoice]);
+  await staff("select approve_rental_request($1,'QA only')");
+  assert.equal(await busy(start),true);
+  const move=state=>staff("update rental_requests set status=$2 where id=$1",[id,state]);
+  for (const state of ["confirmed","active_rental","returned","inspection"]) {
+    await move(state);
+    assert.equal(await busy(start),true);
+    if (["returned","inspection"].includes(state)) assert.equal(await busy(hour(end,48)),true);
+  }
+  await move("completed");
+  assert.equal(await busy(start),false);
+  assert.equal(await verify(),"available");
+  await createAgreement(db,other);
+  assert.equal(await busy(start),true);
+  await staff("update rental_requests set status='cancelled' where id=$1",[other]);
+  assert.equal(await busy(start),false);
+});
+
+test("rate-only proposal cannot clear the T550 serial hold even on a daily order",async t=>{
+  const db=await currentDatabase(t,true);
+  await db.exec("update agreement_clauses set enabled=clause_key='ucr-bobcat-rates-20261213'");
+  const id=await createRequest(db,"Serial",50,1);
+  await expectDatabaseError(()=>issue(db,id),"Exhibit A");
+  assert.equal((await db.query("select acceptance_acknowledged from rental_agreements where rental_request_id=$1",[id])).rows[0].acceptance_acknowledged,false);
+  assert.equal((await db.query("select enabled from agreement_clauses where clause_key='ucr-equipment-20261214'")).rows[0].enabled,false);
 });

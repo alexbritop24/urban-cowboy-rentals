@@ -43,9 +43,12 @@ With sample records, find a late rental, identify tomorrow's first starts, locat
 
 Use **Fleet calendar** to look up a machine by name or serial. Select an occupied day, then open the linked record. Where available, the calendar uses the agreement equipment schedule. Otherwise it uses request items. Multiple active agreements and missing schedules need manual review. A record without a serial is grouped by equipment type, so check quantities and actual stock before committing. Idle equipment comes from the catalog and may have no individual unit identification.
 
-A booking, inquiry and draft agreement mean different things. Overlap means several entries share a day, including inquiries. An unreturned rental with a past end time stays flagged. In a multi-item rental the overall status applies to all the items, so verify each physical return. A blank cell means no activity found. Refresh before scheduling. Test records are hidden from this view but server conflict checks remain authoritative.
+- **Inquiry** leaves the machine available. A quote alone does too. Create a draft agreement only when you intend to hold the equipment. Review old drafts each morning. Holds do not expire automatically.
+- **Held** means an open agreement is blocking those dates. **Booked** means the schedule is reserved. Confirm approval before handing over equipment. If the customer backs out before pickup, reverse any approval and record cancellation.
+- **Late** or **Inspection** keeps equipment unavailable. Record the return, inspect every machine, reconcile charges and then complete the rental. Once equipment leaves the yard, use the return process.
+- **Overlap** means commitments share a day. An inquiry alone does not cause this warning. Refresh and check availability before promising a date. A blank cell is no guarantee. Test records are hidden here and can still cause a conflict.
 
-The current database checks inclusive UTC calendar dates. An evening pickup in Utah can appear on the following UTC day. The daily overview displays Utah dates. Confirm exact times in the record and use the approval checklist before promising availability.
+Use Utah dates. For an open booking due back Wednesday, offer Thursday at the earliest. If the machine is late or still needs inspection, wait for completion. For the T550, stop if the serial on the machine, schedule and Exhibit A do not all match.
 
 ## Guided processing
 

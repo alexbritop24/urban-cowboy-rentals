@@ -1,4 +1,4 @@
-import { needsLeaseReview } from "../domain/pricing/leaseReview";
+import { hasT550Mismatch, needsLeaseReview } from "../domain/pricing/leaseReview";
 import { downloadPdfBlob } from "./generateInvoicePdf";
 import { pdf } from "@react-pdf/renderer";
 
@@ -13,10 +13,10 @@ export async function createAgreementPdfBlob(agreement: RentalAgreement) {
   }
 
   if (
-    !agreement.acceptance_acknowledged &&
-    needsLeaseReview(agreement.items, agreement.clause_snapshot)
+    (!agreement.locked_at && hasT550Mismatch(agreement.items, agreement.clause_snapshot)) ||
+    (!agreement.acceptance_acknowledged && needsLeaseReview(agreement.items, agreement.clause_snapshot))
   ) {
-    throw new Error("Resolve the lease pricing review before printing.");
+    throw new Error("Resolve the equipment and lease review before printing.");
   }
   return pdf(<AgreementPdfDocument agreement={agreement} />).toBlob();
 }

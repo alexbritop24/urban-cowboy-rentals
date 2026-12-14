@@ -17,8 +17,8 @@ begin
     where configuration_key='payment_policy' and configuration_value in ('invoice_paid','unconfigured');
   if not found then raise exception 'Review existing payment policy.'; end if;
   update public.agreement_clauses set enabled=false where enabled;
-  update public.agreement_clauses set enabled=true where clause_key='ucr-bobcat-rates-20261213'
-    and version=2 and body=private.proposed_bobcat_lease();
+  update public.agreement_clauses set enabled=true where clause_key='ucr-equipment-20261214'
+    and version=3 and body=private.proposed_equipment_lease();
   if not found or (select count(*) from public.agreement_clauses where enabled)<>1 then
     raise exception 'Conflicting exhibit versions.';
   end if;

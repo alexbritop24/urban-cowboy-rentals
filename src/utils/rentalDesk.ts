@@ -1,3 +1,4 @@
+import { calendarDateKey } from "../domain/availability/rentalAvailability.ts";
 import type { BookingAlert } from "./bookingAlerts";
 export interface DeskRental {
   rental_request_items?: readonly unknown[];
@@ -22,10 +23,8 @@ export interface DeskRental {
   contact?: { method: "spoke" | "sent_mail"; created_at: string } | null;
 }
 
-const utah = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Denver" });
 export function localDay(value: string | null | undefined) {
-  if (!value || !Number.isFinite(Date.parse(value))) return "";
-  return value.length === 10 ? value : utah.format(new Date(value));
+  return value ? calendarDateKey(value) ?? "" : "";
 }
 export const shiftDay = (date: string, offset: number) =>
   new Date(Date.parse(date + "T12:00Z") + offset * 86400000)
@@ -52,7 +51,7 @@ export function schedule(r: DeskRental, now: number) {
     r.return_date && /T.*(Z|[+-]\d\d:?\d\d)$/i.test(r.return_date)
       ? Date.parse(r.return_date)
       : NaN;
-  const today = utah.format(now);
+  const today = localDay(new Date(now).toISOString());
   const late =
     out && (Number.isFinite(due) ? due < now : Boolean(end && end < today));
   return {

@@ -691,6 +691,8 @@
   color: #ffcd78;
   border: 1px solid transparent;
 }
+.op-grid [data-state="Inspection"],
+.op-grid [data-state="Held"],
 .op-grid [data-state="Booked"] {
   color: #aed3ff;
   background: #23374d;

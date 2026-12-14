@@ -74,6 +74,7 @@ export const formatDocumentSerial = (
   value: string | null | undefined
 ): string => {
   if (!value) return "Not recorded";
+  if (value.length <= 10) return value;
   return value.match(/.{1,6}/g)?.join(" ") ?? value;
 };
 

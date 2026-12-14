@@ -66,7 +66,7 @@ export default function ReviewAgreementPdf({ fixture, styles }: ReviewProps) {
           <Text style={styles.sectionTitle}>{block.title}</Text>
           <View style={styles.table}>
             <View style={styles.tableHeader}>{["Equipment","Serial / VIN","Rental period","Qty","Daily rate","Days","Amount"].map((label,c)=><Text key={c} style={[styles.cell,{width:`${[26,14,22,6,12,6,14][c]}%`}]}>{label}</Text>)}</View>
-            {rows.map((row: string[],r: number)=><View key={r} style={styles.tableRow} wrap={false}>{row.map((value,c)=><Text key={c} style={[styles.cell,{width:`${[26,14,22,6,12,6,14][c]}%`,textAlign:c>=3?"right":"left"}]}>{c===1&&!value.startsWith("[UNRESOLVED")?value.match(/.{1,6}/g)?.join("\n"):value}</Text>)}</View>)}
+            {rows.map((row: string[],r: number)=><View key={r} style={styles.tableRow} wrap={false}>{row.map((value,c)=><Text key={c} style={[styles.cell,{width:`${[26,14,22,6,12,6,14][c]}%`,textAlign:c>=3?"right":"left"}]}>{c===1&&value.length>10&&!value.startsWith("[UNRESOLVED")?value.match(/.{1,6}/g)?.join("\n"):value}</Text>)}</View>)}
           </View>
           {notes.map((note: string,r: number)=><Text key={r} style={{...styles.equipmentNotes,marginTop:4}}>Stored item note: {note}</Text>)}
         </View>;

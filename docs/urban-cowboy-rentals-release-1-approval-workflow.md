@@ -6,7 +6,7 @@ Rental Approval is a dedicated operational decision attached to `rental_requests
 
 `rental_approval_events` is the append-only Approval/reversal history. `rental_availability_checks` is the append-only initial/final availability history. Direct inserts, updates, and deletes are blocked by grants, RLS, and database triggers. Trusted RPC transaction contexts are required even for roles that bypass RLS, so service-role access cannot silently rewrite history.
 
-Every newly inserted request must begin with `approval_status = pending` and null Approval/reversal evidence. This is enforced by the database trigger even for privileged inserts. An Approved request cannot be changed directly to legacy `cancelled`; staff must first use the audited reversal workflow. An authoritative Approved request continues blocking its resources regardless of legacy status as defense in depth.
+Every newly inserted request must begin with `approval_status = pending` and null Approval/reversal evidence. This is enforced by the database trigger even for privileged inserts. An Approved request cannot be changed directly to legacy `cancelled`; staff must first use the audited reversal workflow. The December 14 candidate retains the hold on an approved order even if its legacy status incorrectly reads cancelled. Completion after inspection releases the equipment. See [rental reliability](handoff/UCR-Reliability.md).
 
 ## Checklist Sources
 
@@ -25,7 +25,7 @@ The React checklist is informative. `approve_rental_request()` independently rep
 
 The schedule fingerprint is SHA-256 with the repository-standard `sha256:` prefix and hosted-Supabase `extensions.digest()` qualification. Its canonical JSON contains resource identity, equipment ID, serial snapshot where present, UTC start/end timestamps, and quantity in deterministic order. Names, notes, and prices are intentionally excluded because they do not change physical availability.
 
-Availability uses inclusive UTC calendar-date ranges: two schedules conflict when each starts on or before the other ends. The ending calendar date remains occupied, so an August 10–12 rental conflicts with a rental beginning August 12 and permits the same unit to begin next on August 13. The legacy availability RPC, browser advisory check, initial check, and final Approval check share this rule. A serialized unit uses its normalized serial snapshot as the resource key. Other Release 1 items use the stable equipment ID because normalized inventory capacity is deferred. Missing safe resource identity fails closed.
+The December 14 candidate uses inclusive Utah calendar dates (America/Denver) for availability. For example, two schedules conflict when each starts on or before the other ends. The ending calendar date remains occupied, so an August 10–12 rental conflicts with a rental beginning August 12 and permits the same unit to begin next on August 13. The legacy availability RPC, browser advisory check, initial check, and final Approval check share this rule. A serialized unit uses its normalized serial snapshot as the resource key. Other Release 1 items use the stable equipment ID because normalized inventory capacity is deferred. Missing safe resource identity fails closed.
 
 An initial check remains historical when the schedule changes, but its hash no longer matches and the checklist reports `stale`. A conflict result never satisfies the initial gate. Final availability is not reusable preapproval evidence; it is created only inside the Approval transaction.
 

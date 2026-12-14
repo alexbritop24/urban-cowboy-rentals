@@ -1,4 +1,4 @@
-import { needsLeaseReview } from "../domain/pricing/leaseReview";
+import { hasT550Mismatch, needsLeaseReview } from "../domain/pricing/leaseReview";
 import ApprovedAgreementTerms from "../components/agreement/ApprovedAgreementTerms";
 import { hasApprovedDocument } from "../utils/approvedAgreementDocument";
 import { useEffect, useState } from "react";
@@ -115,9 +115,13 @@ export default function AgreementPage() {
     }
   };
 
-  const leaseHold = agreement && !agreement.acceptance_acknowledged &&
-    needsLeaseReview(agreement.items, agreement.clause_snapshot);
-  const holdMessage = "Pause before signing. This lease lists different rates or deposit information for this equipment. Check Exhibit C and obtain an approved, consistent lease before proceeding.";
+  const serialHold = agreement && !agreement.locked_at &&
+    hasT550Mismatch(agreement.items, agreement.clause_snapshot);
+  const leaseHold = serialHold || (agreement && !agreement.acceptance_acknowledged &&
+    needsLeaseReview(agreement.items, agreement.clause_snapshot));
+  const holdMessage = serialHold
+    ? "Hold the T550. Check the serial number on the machine and get a matching Exhibit A before signing."
+    : "Pause before signing. This lease lists different rates or deposit information for this equipment. Check Exhibit C and obtain an approved, consistent lease before proceeding.";
 
   const handleRecordAcceptance = async () => {
     if (!agreement || leaseHold) return;
@@ -143,7 +147,7 @@ export default function AgreementPage() {
   };
 
   const handleFinalizeAgreement = async () => {
-    if (!agreement) return;
+    if (!agreement || leaseHold) return;
 
     const confirmed = window.confirm(
       "Finalize this Agreement? Its pricing, acceptance evidence, and legal snapshot will be locked."

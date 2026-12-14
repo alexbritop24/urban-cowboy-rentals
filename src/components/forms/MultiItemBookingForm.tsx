@@ -1,3 +1,4 @@
+import { availabilityProblem } from "../../services/equipmentAvailability";
 import type { RenterContact } from "../../services/renterProfile";
 import { useRentalPrices } from "../../hooks/useRentalPrices";
 import { useMemo, useState } from "react";
@@ -104,6 +105,11 @@ export default function MultiItemBookingForm({contact}: {contact?: RenterContact
     setIsSubmitting(true);
 
     try {
+      const problem = await availabilityProblem(submission.items);
+      if (problem) {
+        setSubmissionError(problem);
+        return;
+      }
       await submitPublicMultiItemRentalRequest(submission);
       setIsSubmitted(true);
     } catch (error) {
@@ -230,7 +236,7 @@ export default function MultiItemBookingForm({contact}: {contact?: RenterContact
       <div className="mt-6 space-y-4">
         <RentalValidationSummary issues={issues} />
         {submissionError && (
-          <p className="rounded-2xl border border-red-500/20 bg-red-500/10 px-5 py-4 text-sm font-bold text-red-300">
+          <p role="alert" className="rounded-2xl border border-red-500/20 bg-red-500/10 px-5 py-4 text-sm font-bold text-red-300">
             {submissionError}
           </p>
         )}

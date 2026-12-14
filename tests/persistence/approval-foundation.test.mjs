@@ -986,7 +986,7 @@ test("Final availability uses deterministic resource locks and preserves conflic
     assert.match(definition.definition, /private\.rental_calendar_ranges_overlap/i);
   }
   const adminDashboardSource = await readFile(adminDashboardUrl, "utf8");
-  assert.match(adminDashboardSource, /rentalDateRangesOverlapInclusive/);
+  assert.doesNotMatch(adminDashboardSource, /hasDateConflict|availability_status:\s*"conflict"/);
   assert.doesNotMatch(
     adminDashboardSource,
     /newPickup\s*<\s*existingReturn|newReturn\s*>\s*existingPickup/
