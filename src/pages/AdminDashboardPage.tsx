@@ -144,7 +144,7 @@ const AdminDashboardPage = () => {
   const pendingAlertIds = useRef<string[]>([]);
   useEffect(() => {
     pendingAlertIds.current = requests.filter(row => row.booking_alerts &&
-      !["accepted","suppressed"].includes(row.booking_alerts.state) && needsContact(row)).map(row => row.id);
+      !["accepted","suppressed"].includes(row.booking_alerts.state) && row.source === "website").map(row => row.id);
   }, [requests]);
   const requestLoaderRef = useRef<AdminRequestLoader | null>(null);
 
@@ -191,10 +191,20 @@ const AdminDashboardPage = () => {
   if (!requestLoaderRef.current) {
     requestLoaderRef.current = createAdminRequestLoader<RentalRequest[]>(
       async () => {
-        const { data, error, count } = await supabase
-          .from("rental_requests")
-          .select("*,contact:rental_contact_confirmations(method,created_at),booking_alerts(event_id,state,updated_at,http_status,attempts),rental_request_items(display_order,equipment_name,quantity,start_date,end_date,published_total)", {count:"exact"})
+        // During cutover a pre-mail schema can still return equipment and contacts.
+        const current = await supabase.from("rental_requests")
+          .select("*,contact:rental_contact_confirmations(method,created_at),booking_alerts(event_id,state,updated_at,http_status,attempts,recipients),rental_request_items(display_order,equipment_name,quantity,start_date,end_date,published_total)", {count:"exact"})
           .order("created_at", { ascending: false });
+        if (current.error?.code === "42703") {
+          const previous = await supabase.from("rental_requests")
+            .select("*,contact:rental_contact_confirmations(method,created_at),booking_alerts(event_id,state,updated_at,http_status,attempts),rental_request_items(display_order,equipment_name,quantity,start_date,end_date,published_total)", {count:"exact"})
+            .order("created_at", { ascending: false });
+          if (!previous.error) {
+            setListWarning("Individual email results unavailable. Check Sent mail and refresh before following up. Totals cover loaded rentals only.");
+            return previous.data || [];
+          }
+        }
+        const {data, error, count} = current;
 
         if (error) {
           // A missing relationship during a rollout must never hide the queue.
@@ -284,13 +294,13 @@ const AdminDashboardPage = () => {
     try {
       for (let i = 0; i < ids.length && isActive; i += 50) {
         const {data, error} = await supabase.from("booking_alerts")
-          .select("rental_request_id,event_id,state,updated_at,http_status,attempts")
+          .select("rental_request_id,event_id,state,updated_at,http_status,attempts,recipients")
           .in("rental_request_id", ids.slice(i, i + 50));
         if (!isActive || error || !data?.length) return;
         const latest = new Map(data.map(row => [row.rental_request_id, row]));
         setRequests(rows => rows.map(row => {
           const alert = latest.get(row.id);
-          return alert && row.booking_alerts && Date.parse(alert.updated_at) > Date.parse(row.booking_alerts.updated_at)
+          return alert && row.booking_alerts && Date.parse(alert.updated_at) >= Date.parse(row.booking_alerts.updated_at)
             ? {...row, booking_alerts: alert} : row;
         }));
       }

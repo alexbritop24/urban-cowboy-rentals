@@ -26,18 +26,12 @@ The October version remains active and holds conflicting orders. The proposal is
 
 Only the isolated fixture uses `supabase/operations/rehearse-rental-desk.sql`. It requires an explicit disposable-session marker, an empty rental history and the October source. The persistence suite demonstrates its use. It is not a hosted activation script. Leave old drafts under their saved terms and inspect unresolved cases separately. Calendar fixes apply to new database writes. Audit old evening bookings before relying on historical summaries.
 
-## Alert cutover and recovery
+## Booking emails from December 15
 
-- Both booking forms now depend on a database insert trigger and a server worker. Do not publish this frontend alone. Keep the previous compatible pair in place until staging is ready.
-- In a protected server scheduler, configure `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `UCR_BOOKING_WEBHOOK_URL`, `UCR_BOOKING_WEBHOOK_KEY` and the default-off `UCR_DISPATCH_ENABLED`. Never expose these server secrets to Vite. The old browser booking webhook setting is unused.
-- Before enabling, require n8n to authenticate the shared header, reject legacy unauthenticated traffic, deduplicate the event ID per recipient and record separate provider outcomes. Check the new payload against both mail templates. It omits free-text notes. Retire the old anonymous logger. Disable or isolate old senders and reconcile any queued events from the cutover window first.
-- After explicit authorization, schedule `node scripts/booking-alerts.mjs` every minute with dispatch enabled on a controlled staging receiver. Each run claims up to 20 events and stops on an uncertain response. Monitor nonzero exits, scheduler heartbeat, alerts older than five minutes, skipped events and provider failures independently. Keep manual quotes separate.
-- Trace one synthetic booking from the database event ID through HTTP acceptance, n8n execution, provider acceptance and a controlled inbox. Test rejection, timeout, repeated event ID and a partial send to one recipient. Do not resend to both recipients after a partial send. A 2xx alone never proves delivery.
-- For an unresolved attempt, stop sending and inspect n8n and provider evidence. A trusted operator may use `requeue_booking_alert` only with the exact event and attempt IDs and proof that nothing was sent. Sending attempts must be stale for five minutes. Only three attempts within one hour are allowed. Accepted events cannot be requeued. Use manual reconciliation outside those limits.
-- Pause the worker before rollback. Preserve new receipts, alert attempts and agreements. Rehearse restoration of a compatible application/database pair and reconcile intervening writes before reopening intake. A database clone alone does not prove recovery.
+See [Mail and upload acceptance](Mail-and-upload-acceptance.md). The authenticated Gmail worker replaces the proposed n8n intake handoff. Keep all sending off until old routes are isolated, both recipients are tested separately and cutover is authorized. Do not publish the frontend by itself.
 
 ## Validation boundaries
 
 Run `npm run check:release` and `CHECK_PDF_TEXT=yes CHROMIUM_PATH=/path/to/chromium python scripts/check-release-browser.py` with synthetic configuration. The browser tests intercept external requests. Local PostgreSQL 17 rehearsal covered 10,080 price comparisons and eight concurrent claims, payment retries and contact attempts. One overlapping agreement succeeded. The competing request was blocked. Customer downloads with a UTC database and Tokyo browser retained May 2–9 for an evening Utah booking. The $1,200 equipment subtotal plus a simulated $1,000 deposit gave $2,200 and zero balance after settlement.
 
-No hosted migration, deployment, payment, provider send or workflow change was performed. Hosted staging was inactive. Require isolated staging, controlled delivery evidence, tested recovery and Jason's witnessed acceptance before release.
+The December 13 run did not deploy changes. Staging was subsequently restored. The December 14 rehearsal rolled back all 14 scripts. Require isolated staging, controlled delivery evidence, tested recovery and Jason's witnessed acceptance before release.

@@ -64,6 +64,11 @@ runtime.serve(async (request) => {
     const authorization = request.headers.get("Authorization");
     if (!authorization) return json({ error: "Sign-in is required." }, 401);
 
+    // The browser flag controls presentation only. Keep the service closed
+    // until the owner-approved scanner and database are ready.
+    if (runtime.env.get("CUSTOMER_DOCUMENT_UPLOADS_ENABLED") !== "true")
+      return json({ error: "Please contact us to arrange document review." }, 503);
+
     const supabaseUrl = requiredEnvironmentValue("SUPABASE_URL");
     const anonKey = requiredEnvironmentValue("SUPABASE_ANON_KEY");
     const serviceRoleKey = requiredEnvironmentValue(
@@ -123,7 +128,8 @@ runtime.serve(async (request) => {
     const scanner = new URL(
       requiredEnvironmentValue("CUSTOMER_DOCUMENT_SCAN_URL"),
     );
-    if (scanner.protocol !== "https:") throw new Error();
+    if (scanner.protocol !== "https:" || scanner.username || scanner.password ||
+        scanner.search || scanner.hash) throw new Error();
     const scan = await fetch(scanner, {
       method: "POST",
       redirect: "error",
@@ -135,7 +141,7 @@ runtime.serve(async (request) => {
       },
       body: file,
     });
-    if (!scan.ok || (await scan.json()).clean !== true)
+    if (scan.status !== 200 || (await scan.json()).clean !== true)
       return json({ error: "File not accepted." }, 422);
 
     const path =

@@ -161,7 +161,7 @@ def check(browser, dist, multi):
                 data[0] = dict(ROW, customer_user_id="mock",quote_amount=840, deposit_status="not_required",
                     pickup_date="2027-05-02T16:00Z",return_date="2027-05-04T16:00Z",rental_end_date="2027-05-04",
                     availability_status="available",
-                    booking_alerts=dict(event_id="test",state="unknown",http_status=503,attempts=1),
+                    booking_alerts=dict(event_id="test",state="unknown",http_status=None,attempts=2,recipients=dict(staff="accepted",customer="unknown")),
                     rental_request_items=[
                         dict(display_order=1,equipment_name="Bobcat E35",quantity=1,
                              start_date="2027-05-02T16:00Z",end_date="2027-05-04T16:00Z",published_total=560),
@@ -417,7 +417,7 @@ def check(browser, dist, multi):
         section("Overview")
         page.get_by_text("Customer contact · Check Sent mail first",exact=True).click()
         page.get_by_text("Alert details",exact=True).click()
-        expect(page.get_by_text("Check alert outcome (HTTP 503)",exact=False)).to_be_visible()
+        expect(page.get_by_text("Customer email — check Sent mail · Staff email — accepted by Gmail · Inbox delivery unverified",exact=False)).to_be_visible()
 
         page.once("dialog", lambda dialog: dialog.accept())
         page.get_by_role("button", name="I spoke with the customer").click()

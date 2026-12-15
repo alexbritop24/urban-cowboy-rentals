@@ -19,6 +19,8 @@ select
     '-- draft creation permits pending availability and insurance')>0 as early_draft_marker,
   to_regprocedure('public.post_invoice_payment(uuid,uuid,numeric,text,text,text)') is not null as payment_rpc,
   to_regprocedure('public.confirm_request_contact(uuid,text)') is not null as contact_rpc,
+  to_regclass('private.booking_mail') is not null as per_recipient_mail,
+  to_regprocedure('public.get_my_document_slots(uuid)') is not null as upload_slots,
   to_regclass('public.booking_alerts') is not null as booking_alerts,
   to_regprocedure('public.get_rental_desk_readiness()') is not null as readiness_rpc,
   (select count(*) from public.rental_requests r where r.status in ('new','quote_sent','deposit_pending')
@@ -32,6 +34,8 @@ from pg_proc p join pg_namespace n on n.oid=p.pronamespace
 where n.nspname in ('public','private') and p.proname in (
   'create_rental_request_with_items','replace_rental_request_items','create_rental_agreement_for_request',
   'create_invoice_for_agreement_transaction','claim_booking_alert','finish_booking_alert','requeue_booking_alert',
+  'claim_booking_mail','finish_booking_mail','requeue_booking_mail',
+  'get_my_document_slots','register_customer_rental_document','review_current_insurance',
   'get_rental_desk_readiness','confirm_request_contact','post_invoice_payment')
 order by 1;
 commit;

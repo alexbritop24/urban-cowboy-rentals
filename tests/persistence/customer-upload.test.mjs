@@ -13,11 +13,13 @@ test("customer upload requires a verified owner, a clean scan and committed regi
     CUSTOMER_DOCUMENT_SCAN_URL: "https://scan.example.test/",
     CUSTOMER_DOCUMENT_SCAN_TOKEN: "synthetic",
   };
+  env.CUSTOMER_DOCUMENT_UPLOADS_ENABLED = "true";
   const user = randomUUID(),
     id = randomUUID();
   let handler,
     verified = true,
     canUpload = true,
+    scanStatus = 200,
     clean = true,
     conflict = false;
   const events = [];
@@ -48,7 +50,7 @@ test("customer upload requires a verified owner, a clean scan and committed regi
     if (hostname === "scan.example.test") {
       events.push("scan");
       assert.equal(init.redirect, "error");
-      return json({ clean });
+      return json({ clean }, scanStatus);
     }
     assert.equal(hostname, "database.example.test");
     if (pathname === "/auth/v1/user")
@@ -106,6 +108,9 @@ test("customer upload requires a verified owner, a clean scan and committed regi
     return handler(request);
   }
   verified = false;
+  delete env.CUSTOMER_DOCUMENT_UPLOADS_ENABLED;
+  assert.equal((await submit()).status, 503);
+  env.CUSTOMER_DOCUMENT_UPLOADS_ENABLED = "true";
   assert.equal((await submit()).status, 403);
   verified = true;
   canUpload = false;
@@ -113,6 +118,18 @@ test("customer upload requires a verified owner, a clean scan and committed regi
   canUpload = true;
   assert.equal((await submit("wrong")).status, 400);
   assert.deepEqual(events, []);
+  const safeURL = env.CUSTOMER_DOCUMENT_SCAN_URL;
+  env.CUSTOMER_DOCUMENT_SCAN_URL = "http://scan.example.test/";
+  assert.equal((await submit()).status,503);
+  env.CUSTOMER_DOCUMENT_SCAN_URL = safeURL;
+  delete env.CUSTOMER_DOCUMENT_SCAN_TOKEN;
+  assert.equal((await submit()).status,503);
+  assert.deepEqual(events, []);
+  env.CUSTOMER_DOCUMENT_SCAN_TOKEN = "synthetic";
+  scanStatus = 202;
+  assert.equal((await submit()).status,422);
+  assert.deepEqual(events.splice(0), ["scan"]);
+  scanStatus = 200;
   clean = false;
   assert.equal((await submit()).status, 422);
   assert.deepEqual(events.splice(0), ["scan"]);
